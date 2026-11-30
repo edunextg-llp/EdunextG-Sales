@@ -330,8 +330,10 @@ export async function createSalesFromRequest(request) {
         const reserved = [];
         const validatedSales = [];
         for (const sale of sales) {
-            const invoiceNumber = String(sale.invoiceNumber || '').trim()
-                || await StaffModel.generateUniqueBillNumber(staffId, companyName, reserved);
+            const requestedInvoice = String(sale.invoiceNumber || '').trim();
+            const generateSilInvoice = companyName.toUpperCase() === 'SIL' && sale.requisitionNumber && !requestedInvoice;
+            const invoiceNumber = generateSilInvoice ? ''
+                : requestedInvoice || await StaffModel.generateUniqueBillNumber(staffId, companyName, reserved);
             reserved.push(invoiceNumber);
             validatedSales.push({
                 outletId: Number(sale.outletId),

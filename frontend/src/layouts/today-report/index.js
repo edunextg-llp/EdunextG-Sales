@@ -10,29 +10,53 @@ const today = () => new Intl.DateTimeFormat("en-CA", {
 }).format(new Date());
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const money = (value) => currency.format(Number(value) || 0);
-const deliveryLabels = {
-  out_for_delivery: "Out for delivery",
-  delivered: "Delivered",
-  returned: "Returned",
-  cancelled: "Cancelled",
-  packing_done: "Packing complete",
-};
 const modes = [["cash", "Cash"], ["cheque", "Cheque"], ["upi", "UPI"]];
 const collectionFields = [["total", "Total collected"], ...modes];
-const deliveryStatus = (bill) => Number(bill.in_suspense) === 1
-  ? "Suspense" : deliveryLabels[bill.packaging_status] || "Assigned";
 const assigneeKey = (bill) => bill.delivery_staff_id
   ? `staff-${bill.delivery_staff_id}` : `delivery-${bill.delivery_boy_id}`;
 const assigneeRole = (bill) => bill.delivery_staff_id ? "Marketing staff" : "Delivery boy";
 const assigneeLabel = (bill) => bill.delivery_boy_name || `${assigneeRole(bill)} #${bill.delivery_staff_id || bill.delivery_boy_id}`;
 
+const isPaid = (bill) => Number(bill.balance_amount) <= 0 && Number(bill.paid_amount) > 0;
+const isCredit = (bill) => !isPaid(bill) && (Number(bill.credit_count) > 0 || bill.payment_mode === "credit");
+
 function paymentStatus(bill) {
-  if (Number(bill.balance_amount) <= 0 && Number(bill.paid_amount) > 0) return "Paid";
-  if (Number(bill.credit_count) > 0 || bill.payment_mode === "credit") {
-    return Number(bill.paid_amount) > 0 ? "Partial payment · Credit" : "Credit";
-  }
+  if (isPaid(bill)) return "Paid";
+  if (isCredit(bill)) return Number(bill.paid_amount) > 0 ? "Partial payment · Credit" : "Credit";
   return Number(bill.paid_amount) > 0 ? "Partial payment" : "Unpaid";
 }
+
+// Colour-coded report status, like the Bill Report: [label, background, text colour, description]
+const statuses = [
+  ["Delivered · Paid", "#18810a", "#ffffff", "Delivered and fully paid"],
+  ["Delivered · Credit", "#f5cf59", "#713f12", "Delivered on credit; balance pending"],
+  ["Delivered · Partial", "#0f766e", "#ffffff", "Delivered; part payment collected"],
+  ["Delivered · Unpaid", "#995700", "#ffffff", "Delivered; payment not updated"],
+  ["Returned", "#f18b61", "#7c2d12", "Material returned"],
+  ["Cancelled", "#dc2626", "#ffffff", "Bill cancelled"],
+  ["Out for delivery", "#e456db", "#4a044e", "On the way to the outlet"],
+  ["Assigned", "#0794c7", "#ffffff", "Assigned or packed, not yet out"],
+  ["Suspense", "#fa5a5c", "#7f1d1d", "Bill is in suspense"],
+];
+function getStatus(bill) {
+  if (Number(bill.in_suspense) === 1) return 8;
+  if (bill.packaging_status === "cancelled") return 5;
+  if (bill.packaging_status === "returned") return 4;
+  if (bill.packaging_status === "out_for_delivery") return 6;
+  if (bill.packaging_status === "delivered") {
+    if (isPaid(bill)) return 0;
+    if (isCredit(bill)) return 1;
+    return Number(bill.paid_amount) > 0 ? 2 : 3;
+  }
+  return 7;
+}
+const paymentBadge = {
+  Paid: "bg-emerald-100 text-emerald-900",
+  Credit: "bg-amber-200 text-amber-950 ring-1 ring-amber-400",
+  "Partial payment · Credit": "bg-amber-200 text-amber-950 ring-1 ring-amber-400",
+  "Partial payment": "bg-teal-100 text-teal-900",
+  Unpaid: "bg-slate-100 text-slate-700",
+};
 
 export default function TodayReport() {
   const { token } = useAuth();
@@ -73,7 +97,16 @@ export default function TodayReport() {
     }
     return [...names].sort((left, right) => left[1].localeCompare(right[1]));
   }, [report]);
-  const bills = (report?.bills || []).filter((bill) => !assignee || assigneeKey(bill) === assignee);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const assigneeBills = (report?.bills || []).filter((bill) => !assignee || assigneeKey(bill) === assignee);
+  const statusCounts = statuses.map(() => 0);
+  let creditCount = 0;
+  assigneeBills.forEach((bill) => {
+    statusCounts[getStatus(bill)] += 1;
+    if (isCredit(bill)) creditCount += 1;
+  });
+  const bills = assigneeBills.filter((bill) => statusFilter === "all"
+    || (statusFilter === "credit" ? isCredit(bill) : String(getStatus(bill)) === statusFilter));
 
   const exportExcel = async () => {
     if (report?.date !== date || exporting) return;
@@ -91,7 +124,7 @@ export default function TodayReport() {
         { header: "Outlet", width: 30 },
         { header: "Assigned to", width: 24 },
         { header: "Role", width: 19 },
-        { header: "Delivery status", width: 20 },
+        { header: "Delivery status", width: 22 },
         { header: "Payment status", width: 26 },
         ...[...modes.map(([, label]) => label), "Collected on date", "Balance due"]
           .map((header) => ({ header, width: 20, style: { numFmt: amountFormat } })),
@@ -99,9 +132,20 @@ export default function TodayReport() {
       assigned.addRows(bills.map((bill) => [
         date, String(bill.invoice_number || bill.sticker_number || `#${bill.id}`),
         bill.company_name || "", bill.outlet_name || "", assigneeLabel(bill), assigneeRole(bill),
-        deliveryStatus(bill), paymentStatus(bill), ...modes.map(([key]) => Number(bill.collections[key]) || 0),
+        statuses[getStatus(bill)][0], paymentStatus(bill), ...modes.map(([key]) => Number(bill.collections[key]) || 0),
         Number(bill.collections.total) || 0, Number(bill.balance_amount) || 0,
       ]));
+      bills.forEach((bill, index) => {
+        const [, background, text] = statuses[getStatus(bill)];
+        const cell = assigned.getRow(index + 2).getCell(7);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${background.slice(1)}` } };
+        cell.font = { bold: true, color: { argb: `FF${text.slice(1)}` } };
+        if (isCredit(bill)) {
+          const paymentCell = assigned.getRow(index + 2).getCell(8);
+          paymentCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDE68A" } };
+          paymentCell.font = { bold: true, color: { argb: "FF78350F" } };
+        }
+      });
       assigned.getRow(1).font = { bold: true };
       assigned.autoFilter = `A1:M${assigned.rowCount}`;
 
@@ -136,6 +180,7 @@ export default function TodayReport() {
             <input type="date" className="input input-sm" value={date} onChange={(event) => {
               setDate(event.target.value);
               setAssignee("");
+              setStatusFilter("all");
             }} />
           </label>
           <label className="flex flex-col gap-1 text-sm font-medium">
@@ -172,6 +217,28 @@ export default function TodayReport() {
                 ))}
               </dl>
             </section>
+            <section className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Status guide">
+              <h2 className="col-span-full m-0 mb-1 text-sm font-semibold text-slate-600">Status guide · bill counts (click to filter)</h2>
+              {statuses.map(([label, color, , description], index) => {
+                const active = statusFilter === String(index);
+                return (
+                  <button key={label} type="button" title={description} aria-pressed={active}
+                    onClick={() => setStatusFilter(active ? "all" : String(index))}
+                    className={`flex items-center gap-2 rounded-lg border bg-white p-3 text-left shadow-sm transition hover:border-slate-400 hover:shadow ${active ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"}`}>
+                    <span className="size-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700">{label}</span>
+                    <strong className="text-lg text-slate-900">{statusCounts[index]}</strong>
+                  </button>
+                );
+              })}
+              <button type="button" title="All bills with credit and balance pending" aria-pressed={statusFilter === "credit"}
+                onClick={() => setStatusFilter(statusFilter === "credit" ? "all" : "credit")}
+                className={`flex items-center gap-2 rounded-lg border bg-amber-50 p-3 text-left shadow-sm transition hover:border-amber-500 hover:shadow ${statusFilter === "credit" ? "border-blue-500 ring-2 ring-blue-200" : "border-amber-300"}`}>
+                <span className="size-3 shrink-0 rounded-full bg-amber-500" />
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-amber-900">All credit bills</span>
+                <strong className="text-lg text-amber-950">{creditCount}</strong>
+              </button>
+            </section>
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-labelledby="assigned-heading">
               <div className="border-b border-slate-200 px-4 py-3">
                 <h2 id="assigned-heading" className="m-0 text-lg font-bold">Assigned bills ({bills.length})</h2>
@@ -186,16 +253,24 @@ export default function TodayReport() {
                       <th scope="col" className="text-right">Balance due</th>
                     </tr></thead>
                     <tbody>
-                      {bills.map((bill) => (
-                        <tr key={bill.id}>
+                      {bills.map((bill) => {
+                        const [statusLabel, statusColor, statusText] = statuses[getStatus(bill)];
+                        const payment = paymentStatus(bill);
+                        return (
+                        <tr key={bill.id} style={{ backgroundColor: `${statusColor}22` }}>
                           <th scope="row" className="whitespace-nowrap font-semibold">
                             {bill.invoice_number || bill.sticker_number || `#${bill.id}`}
                           </th>
                           <td>{bill.company_name || "—"}</td>
                           <td>{bill.outlet_name || "—"}</td>
                           <td>{assigneeLabel(bill)}<span className="block text-xs text-slate-500">{assigneeRole(bill)}</span></td>
-                          <td>{deliveryStatus(bill)}</td>
-                          <td>{paymentStatus(bill)}</td>
+                          <td>
+                            <span className="inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold"
+                              style={{ backgroundColor: statusColor, color: statusText }}>{statusLabel}</span>
+                          </td>
+                          <td>
+                            <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${paymentBadge[payment]}`}>{payment}</span>
+                          </td>
                           <td className="whitespace-nowrap text-right tabular-nums">
                             {money(bill.collections.total)}
                             {modes.map(([key, label]) => bill.collections[key] !== 0 && (
@@ -204,7 +279,8 @@ export default function TodayReport() {
                           </td>
                           <td className="whitespace-nowrap text-right tabular-nums">{money(bill.balance_amount)}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

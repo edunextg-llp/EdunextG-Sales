@@ -162,7 +162,23 @@ function readAmount(tokens) {
 }
 
 export async function invoiceDetailsFromPdf(buffer) {
+    return invoiceDetailsFromPages(await pageTexts(buffer));
+}
+
+export async function salesUploadDetailsFromPdf(buffer) {
     const pages = await pageTexts(buffer);
+    const invoices = invoiceDetailsFromPages(pages);
+    if (invoices.length) return { invoices, requisitions: [] };
+    const requisitions = new Set();
+    for (const tokens of pages) {
+        for (const match of tokens.join(' ').matchAll(/\bPRQ[\s-]*(\d{6,})\b/gi)) {
+            requisitions.add(`PRQ${match[1]}`);
+        }
+    }
+    return { invoices, requisitions: [...requisitions] };
+}
+
+function invoiceDetailsFromPages(pages) {
     const groups = new Map();
     pages.forEach((tokens) => {
         const number = pageInvoiceNo(tokens);

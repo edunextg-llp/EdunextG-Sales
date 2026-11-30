@@ -31,18 +31,18 @@ const API = process.env.REACT_APP_API_URL;
 const TYPE_OPTIONS = [
   { value: "pending", label: "Pending" },
   { value: "printing", label: "Printing" },
-  { value: "add_sales", label: "Add Sales" },
   { value: "pending_works", label: "Pending Works" },
   { value: "others", label: "Others" },
 ];
 
-const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("token")}` });
+const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || localStorage.getItem("token")}` });
 
 let rowSeq = 0;
-const newRow = () => {
+const newRow = (uploadMode = false) => {
   rowSeq += 1;
   return {
-    key: rowSeq, workDate: "", type: "", companyId: "", marketingStaffId: "", area: "", invoiceFile: null, assignTo: "", remarks: "",
+    key: rowSeq, workDate: uploadMode ? todayIso() : "", type: uploadMode ? "add_sales" : "",
+    companyId: "", marketingStaffId: "", area: "", invoiceFile: null, assignTo: "", remarks: "", requisitionNumber: "", requisitions: [],
     // Add Sales: the PDF is uploaded as soon as it is chosen and read to fill Company / Date / Marketing Person.
     uploadedDocument: null, reading: false, readInfo: "",
   };
@@ -85,9 +85,10 @@ const lastAddSalesDay = () => {
   date.setUTCDate(date.getUTCDate() + ADD_SALES_FUTURE_DAYS);
   return date.toISOString().slice(0, 10);
 };
-const outOfAddSalesRange = (value) => Boolean(value) && (value < todayIso() || value > lastAddSalesDay());
-const addSalesRangeText = () => `Add Sales can be assigned only from ${showIsoDate(todayIso())} to ${showIsoDate(lastAddSalesDay())}.`;
-const isPastForAddSales = (row) => row.type === "add_sales" && outOfAddSalesRange(row.workDate);
+const outOfAddSalesRange = (value, allowPast) => Boolean(value) && ((!allowPast && value < todayIso()) || value > lastAddSalesDay());
+const addSalesRangeText = (allowPast) => allowPast
+  ? `Add Sales can be uploaded only up to ${showIsoDate(lastAddSalesDay())}.`
+  : `Add Sales can be assigned only from ${showIsoDate(todayIso())} to ${showIsoDate(lastAddSalesDay())}.`;
 const showIsoDate = (iso) => String(iso || "").split("-").reverse().join("-");
 
 // Assign To starts on this person. Whole-name match, so "Sandeep" or "Pradeep" is never picked.
@@ -113,8 +114,10 @@ const formatDateTime = (value) => {
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 
-function AssignDialog({ open, onClose, companies }) {
-  const [rows, setRows] = useState(() => [newRow()]);
+function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) {
+  const [rows, setRows] = useState(() => [newRow(uploadMode)]);
+  const isSil = (row) => uploadMode && companies.some((company) =>
+    String(company.id) === String(row.companyId) && String(company.name).trim().toUpperCase() === "SIL");
   const [areasByStaff, setAreasByStaff] = useState({});
   const [staffByCompany, setStaffByCompany] = useState({});
   const [deliveryBoys, setDeliveryBoys] = useState([]);
@@ -137,24 +140,26 @@ function AssignDialog({ open, onClose, companies }) {
 
   // Keep statuses live while the dialog is open (staff mark Done / Cancel on their side).
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || uploadMode) return undefined;
     const loadAssignments = () => fetch(`${API}/staff/document-assignments`, { headers: authHeaders() })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => { if (Array.isArray(data)) setAssignments(data); })
       .catch(() => {});
     const timer = setInterval(loadAssignments, 20 * 1000);
     return () => clearInterval(timer);
-  }, [open]);
+  }, [open, uploadMode]);
 
   useEffect(() => {
     if (!open) return;
-    fetch(`${API}/staff/document-assignments`, { headers: authHeaders() }).then((res) => res.ok ? res.json() : []).then((data) => setAssignments(Array.isArray(data) ? data : [])).catch(() => setAssignments([]));
-    fetch(`${API}/staff/document-assignment-delivery-boys`, { headers: authHeaders() }).then((res) => res.ok ? res.json() : []).then((data) => setDeliveryBoys(Array.isArray(data) ? data : [])).catch(() => setDeliveryBoys([]));
-    fetch(`${API}/staff`, { headers: authHeaders() })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setStaffByCompany((prev) => ({ ...prev, all: (Array.isArray(data) ? data : []).filter((s) => !s.staff_category || s.staff_category === "company_staff") })))
-      .catch(() => setStaffByCompany((prev) => ({ ...prev, all: [] })));
-  }, [open]);
+    if (!uploadMode) {
+      fetch(`${API}/staff/document-assignments`, { headers: authHeaders() }).then((res) => res.ok ? res.json() : []).then((data) => setAssignments(Array.isArray(data) ? data : [])).catch(() => setAssignments([]));
+      fetch(`${API}/staff/document-assignment-delivery-boys`, { headers: authHeaders() }).then((res) => res.ok ? res.json() : []).then((data) => setDeliveryBoys(Array.isArray(data) ? data : [])).catch(() => setDeliveryBoys([]));
+      fetch(`${API}/staff`, { headers: authHeaders() })
+        .then((res) => (res.ok ? res.json() : []))
+        .then((data) => setStaffByCompany((prev) => ({ ...prev, all: (Array.isArray(data) ? data : []).filter((s) => !s.staff_category || s.staff_category === "company_staff") })))
+        .catch(() => setStaffByCompany((prev) => ({ ...prev, all: [] })));
+    }
+  }, [open, uploadMode]);
 
   // A row with no person chosen uses this one.
   const defaultAssignee = useMemo(() => {
@@ -181,14 +186,11 @@ function AssignDialog({ open, onClose, companies }) {
 
   const handleCompanyChange = (key, companyId) => {
     // Area and marketing staff depend on the company, so reset them.
-    updateRow(key, { companyId, marketingStaffId: "", area: "", assignTo: "" });
+    updateRow(key, { companyId, marketingStaffId: "", area: "", assignTo: "", requisitionNumber: "" });
     loadCompanyData(companyId);
   };
 
-  const handleMarketingChange = (key, marketingStaffId, knownCompanyId) => {
-    // The area list depends on the marketing person.
-    updateRow(key, { marketingStaffId, area: "" });
-    const companyId = knownCompanyId || rows.find((row) => row.key === key)?.companyId;
+  const loadAreas = (marketingStaffId, companyId) => {
     const areaCacheKey = `${marketingStaffId}:${companyId}`;
     if (!marketingStaffId || Array.isArray(areasByStaff[areaCacheKey])) return;
     fetch(`${API}/staff/areas/staff/${marketingStaffId}`, { headers: authHeaders() })
@@ -210,6 +212,11 @@ function AssignDialog({ open, onClose, companies }) {
       });
   };
 
+  const handleMarketingChange = (key, marketingStaffId, knownCompanyId) => {
+    updateRow(key, { marketingStaffId, area: "" });
+    loadAreas(marketingStaffId, knownCompanyId || rows.find((row) => row.key === key)?.companyId);
+  };
+
   // Add Sales + PDF: upload now and read Company, invoice Date and Marketing Person (salesman) from it.
   const readInvoice = async (key, file) => {
     if (!isPdfFile(file)) return;
@@ -224,14 +231,39 @@ function AssignDialog({ open, onClose, companies }) {
       });
       const info = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(info.error || "The invoice PDF could not be read.");
+      if (Array.isArray(info.requisitions)) {
+        const entries = info.requisitions.map((requisition) => ({
+          ...requisition,
+          companyId: String(requisition.companyId),
+          marketingStaffId: String(requisition.marketingStaffId),
+          area: requisition.area || "",
+        }));
+        const skipped = info.skipped?.length ? ` Skipped ${info.skipped.join("; ")}.` : "";
+        if (!entries.length) {
+          updateRow(key, { reading: false, invoiceFile: null, uploadedDocument: null, requisitionNumber: "", requisitions: [] });
+          setMessage({ type: "error", text: `No SIL requisitions are ready to queue.${skipped}` });
+          return;
+        }
+        setRows((previous) => {
+          const existing = new Set(previous.filter((row) => row.key !== key)
+            .flatMap((row) => row.requisitions.length ? row.requisitions : [row])
+            .map((entry) => entry.requisitionNumber.trim().toUpperCase()));
+          const added = entries.filter((entry) => !existing.has(entry.requisitionNumber.toUpperCase()));
+          return previous.flatMap((row) => row.key !== key ? [row] : added.length
+            ? [{ ...row, reading: false, invoiceFile: file, uploadedDocument, requisitionNumber: "", requisitions: added }]
+            : []);
+        });
+        setMessage({ type: "success", text: `Read ${entries.length} SIL requisition(s) from the PDF.${skipped}` });
+        return;
+      }
       if (info.pastDay) {
-        // Previous day Add Sales is not allowed: the upload is cancelled.
+        // The PDF contains a date this user cannot upload.
         updateRow(key, { reading: false, readInfo: "", uploadedDocument: null, invoiceFile: null });
         setMessage({ type: "error", text: info.error });
         return;
       }
       if (!info.invoiceCount) {
-        updateRow(key, { reading: false, readInfo: "No invoice found in this PDF. Fill the details yourself." });
+        updateRow(key, { reading: false, readInfo: "No invoice or requisition number could be read. For SIL, enter the PRQ number manually." });
         return;
       }
       const patch = { reading: false };
@@ -255,31 +287,44 @@ function AssignDialog({ open, onClose, companies }) {
     }
   };
 
-  const addRow = () => setRows((prev) => [...prev, newRow()]);
+  const addRow = () => setRows((prev) => [...prev, newRow(uploadMode)]);
   const removeRow = (key) => setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
 
   const handleClose = () => {
-    setRows([newRow()]);
+    setRows([newRow(uploadMode)]);
     setMessage({ type: "", text: "" });
     onClose();
   };
 
   const handleSave = async () => {
-    const incomplete = rows.findIndex((r) => !r.workDate || !r.type || !r.companyId || !r.marketingStaffId || !r.area || !(r.assignTo || defaultAssignee));
+    const incomplete = rows.findIndex((r) => !r.workDate || !r.type || (!r.requisitions.length
+      && (!r.companyId || !r.marketingStaffId || !r.area || (!uploadMode && !(r.assignTo || defaultAssignee)))));
     if (incomplete !== -1) {
-      setMessage({ type: "error", text: `Row ${incomplete + 1}: please fill Date, Type, Company, Marketing Person, Area and Assign To.` });
+      setMessage({ type: "error", text: `Row ${incomplete + 1}: ${uploadMode ? "please fill Date, Company, Marketing Person and Area." : "please fill Date, Type, Company, Marketing Person, Area and Assign To."}` });
       return;
     }
-    const pastRow = rows.findIndex(isPastForAddSales);
+    const pastRow = rows.findIndex((row) => row.type === "add_sales" && (
+      row.requisitions.length
+        ? row.requisitions.some((entry) => outOfAddSalesRange(entry.requisitionDate, allowPastDates))
+        : outOfAddSalesRange(row.workDate, allowPastDates)
+    ));
     if (pastRow !== -1) {
-      setMessage({ type: "error", text: `Row ${pastRow + 1}: ${addSalesRangeText()}` });
+      setMessage({ type: "error", text: `Row ${pastRow + 1}: ${addSalesRangeText(allowPastDates)}` });
       return;
     }
     if (rows.some((r) => r.reading)) {
       setMessage({ type: "error", text: "Wait until the invoice PDF has been read." });
       return;
     }
+    const missingSource = uploadMode ? rows.findIndex((row) => !row.requisitions.length
+      && (isSil(row) ? !row.requisitionNumber.trim() : !isPdfFile(row.invoiceFile))) : -1;
+    if (missingSource >= 0) {
+      setMessage({ type: "error", text: `Row ${missingSource + 1}: ${isSil(rows[missingSource]) ? "enter the SIL requisition number." : "upload an invoice PDF."}` });
+      return;
+    }
     setSaving(true);
+    const submitted = new Set();
+    const submittedRequisitions = new Set();
     try {
       for (const row of rows) {
         let uploadedDocument = row.uploadedDocument || null;
@@ -288,44 +333,65 @@ function AssignDialog({ open, onClose, companies }) {
         if (row.invoiceFile && !uploadedDocument) {
           uploadedDocument = await uploadInvoiceFile(row.invoiceFile);
         }
-        const form = new FormData();
-        form.append("workDate", row.workDate);
-        form.append("type", row.type);
-        form.append("companyId", row.companyId);
-        form.append("marketingStaffId", row.marketingStaffId);
-        form.append("area", row.area);
-        form.append("assignTo", row.assignTo || defaultAssignee);
-        form.append("remarks", row.remarks);
-        if (uploadedDocument) Object.entries(uploadedDocument).forEach(([key, value]) => form.append(key, value));
-        const response = await fetch(`${API}/staff/document-assignments`, { method: "POST", headers: authHeaders(), body: form });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || (response.status === 413 ? "The server rejected this file size. Keep the invoice under 19 MB." : "Unable to assign document."));
+        for (const entry of row.requisitions.length ? row.requisitions : [row]) {
+          const form = new FormData();
+          form.append("workDate", entry.requisitionDate || row.workDate);
+          form.append("type", row.type);
+          form.append("companyId", entry.companyId);
+          form.append("marketingStaffId", entry.marketingStaffId);
+          form.append("area", entry.area);
+          if (!uploadMode) form.append("assignTo", row.assignTo || defaultAssignee);
+          form.append("remarks", row.remarks);
+          if (row.requisitions.length || isSil(row)) form.append("requisitionNumber", entry.requisitionNumber.trim());
+          if (uploadedDocument) Object.entries(uploadedDocument).forEach(([key, value]) => form.append(key, value));
+          const path = uploadMode ? "document-assignments/invoice-upload" : "document-assignments";
+          const response = await fetch(`${API}/staff/${path}`, { method: "POST", headers: authHeaders(), body: form });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const detail = data.error || (response.status === 413 ? "The server rejected this file size. Keep the invoice under 19 MB." : "Unable to assign document.");
+            throw new Error(entry.requisitionNumber ? `${entry.requisitionNumber}: ${detail}` : detail);
+          }
+          if (row.requisitions.length) submittedRequisitions.add(entry.requisitionNumber);
+        }
+        submitted.add(row.key);
       }
-      const response = await fetch(`${API}/staff/document-assignments`, { headers: authHeaders() });
-      setAssignments(response.ok ? await response.json() : []);
-      setRows([newRow()]);
-      setMessage({ type: "success", text: `${rows.length} document assignment(s) submitted.` });
-    } catch (error) { setMessage({ type: "error", text: error.message || "Unable to assign documents." }); }
+      if (!uploadMode) {
+        const response = await fetch(`${API}/staff/document-assignments`, { headers: authHeaders() });
+        setAssignments(response.ok ? await response.json() : []);
+      }
+      setRows([newRow(uploadMode)]);
+      setMessage({ type: "success", text: uploadMode ? `${rows.length} upload(s) submitted. Track approval and stock in Report → Invoice Report.` : `${rows.length} document assignment(s) submitted.` });
+    } catch (error) {
+      if (submitted.size || submittedRequisitions.size) setRows((previous) => previous
+        .filter((row) => !submitted.has(row.key))
+        .map((row) => ({ ...row, requisitions: row.requisitions.filter((entry) => !submittedRequisitions.has(entry.requisitionNumber)) })));
+      setMessage({ type: "error", text: error.message || "Unable to assign documents." });
+    }
     finally { setSaving(false); }
   };
 
   return (
     <Dialog open={open} onClose={handleClose} fullWidth maxWidth="lg">
       <DialogTitle sx={{ fontSize: "1rem", fontWeight: 600, px: 2, py: 1.5, display: "flex", alignItems: "center", gap: 1 }}>
-        <Icon>assignment_ind</Icon> Assign
+        <Icon>{uploadMode ? "upload_file" : "assignment_ind"}</Icon> {uploadMode ? "Upload Invoice" : "Assign"}
       </DialogTitle>
       <DialogContent dividers>
+        {uploadMode && (
+          <MDTypography variant="caption" display="block" sx={{ mb: 1.5 }}>
+            Upload an invoice PDF or a SIL requisition PDF. SIL bills wait for requisition approval and available stock.
+          </MDTypography>
+        )}
         <TableContainer component={Paper} sx={{ boxShadow: "none", border: "1px solid #e5e7eb" }}>
           <Table size="small">
             <TableHead sx={{ display: "table-header-group" }}>
               <TableRow>
                 <TableCell sx={headCellSx}>Date</TableCell>
-                <TableCell sx={headCellSx}>Type</TableCell>
+                {!uploadMode && <TableCell sx={headCellSx}>Type</TableCell>}
                 <TableCell sx={headCellSx}>Company</TableCell>
                 <TableCell sx={headCellSx}>Marketing Person</TableCell>
                 <TableCell sx={headCellSx}>Area</TableCell>
                 <TableCell sx={headCellSx}>Invoice</TableCell>
-                <TableCell sx={headCellSx}>Assign To</TableCell>
+                {!uploadMode && <TableCell sx={headCellSx}>Assign To</TableCell>}
                 <TableCell sx={headCellSx}>Remarks</TableCell>
                 <TableCell sx={{ ...headCellSx, width: 48 }} />
               </TableRow>
@@ -335,27 +401,27 @@ function AssignDialog({ open, onClose, companies }) {
                 const companyMarketing = row.companyId ? staffByCompany[row.companyId] : null;
                 const areas = row.marketingStaffId ? areasByStaff[`${row.marketingStaffId}:${row.companyId}`] : null;
                 const marketingStaff = staffByCompany.all || [];
+                const grouped = row.requisitions.length > 0;
+                const groupLabel = (field) => [...new Set(row.requisitions.map((entry) => entry[field]).filter(Boolean))].join(", ") || "—";
+                const requisitionDates = [...new Set(row.requisitions.map((entry) => entry.requisitionDate))];
                 return (
                   <TableRow key={row.key}>
-                    <TableCell sx={cellSx}><input aria-label="Assignment date" type="date" value={row.workDate} min={row.type === "add_sales" ? todayIso() : undefined} max={row.type === "add_sales" ? lastAddSalesDay() : undefined} onChange={(e) => {
+                    <TableCell sx={cellSx}>{grouped
+                      ? (requisitionDates.length === 1 ? showIsoDate(requisitionDates[0]) : `${requisitionDates.length} requisition dates`)
+                      : <input aria-label="Assignment date" type="date" value={row.workDate} min={row.type === "add_sales" && !allowPastDates ? todayIso() : undefined} max={row.type === "add_sales" ? lastAddSalesDay() : undefined} onChange={(e) => {
                       const value = e.target.value;
                       // A typed date can skip the calendar's limit: Add Sales takes today + 2 days only.
-                      if (row.type === "add_sales" && outOfAddSalesRange(value)) {
-                        setMessage({ type: "error", text: addSalesRangeText() });
+                      if (row.type === "add_sales" && outOfAddSalesRange(value, allowPastDates)) {
+                        setMessage({ type: "error", text: addSalesRangeText(allowPastDates) });
                         return;
                       }
                       updateRow(row.key, { workDate: value });
-                    }} style={{ height: 36, border: "1px solid #c8cdd2", borderRadius: 4, padding: "0 8px" }} /></TableCell>
-                    <TableCell sx={cellSx}>
+                    }} style={{ height: 36, border: "1px solid #c8cdd2", borderRadius: 4, padding: "0 8px" }} />}</TableCell>
+                    {!uploadMode && <TableCell sx={cellSx}>
                       <Select
                         value={row.type}
                         displayEmpty
-                        onChange={(e) => {
-                          // Switching to Add Sales clears a date outside today + 2 days.
-                          const pastDate = e.target.value === "add_sales" && outOfAddSalesRange(row.workDate);
-                          updateRow(row.key, { type: e.target.value, ...(pastDate ? { workDate: "" } : {}) });
-                          if (e.target.value === "add_sales" && row.invoiceFile && !row.uploadedDocument && !row.reading) readInvoice(row.key, row.invoiceFile);
-                        }}
+                        onChange={(e) => updateRow(row.key, { type: e.target.value })}
                         sx={selectSx}
                       >
                         <MenuItem value="" disabled>Select type</MenuItem>
@@ -363,9 +429,9 @@ function AssignDialog({ open, onClose, companies }) {
                           <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
                         ))}
                       </Select>
-                    </TableCell>
+                    </TableCell>}
                     <TableCell sx={cellSx}>
-                      <Select
+                      {grouped ? groupLabel("companyName") : <Select
                         value={row.companyId}
                         displayEmpty
                         onChange={(e) => handleCompanyChange(row.key, e.target.value)}
@@ -375,10 +441,10 @@ function AssignDialog({ open, onClose, companies }) {
                         {companies.map((c) => (
                           <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
                         ))}
-                      </Select>
+                      </Select>}
                     </TableCell>
                     <TableCell sx={cellSx}>
-                      <Select
+                      {grouped ? groupLabel("marketingStaffName") : <Select
                         value={row.marketingStaffId}
                         displayEmpty
                         disabled={!row.companyId}
@@ -394,10 +460,10 @@ function AssignDialog({ open, onClose, companies }) {
                         {companyMarketing && companyMarketing.length === 0 && (
                           <MenuItem value="" disabled>No marketing staff for this company</MenuItem>
                         )}
-                      </Select>
+                      </Select>}
                     </TableCell>
                     <TableCell sx={cellSx}>
-                      <Select
+                      {grouped ? groupLabel("area") : <Select
                         value={row.area}
                         displayEmpty
                         disabled={!row.marketingStaffId}
@@ -413,15 +479,21 @@ function AssignDialog({ open, onClose, companies }) {
                         {areas && areas.length === 0 && (
                           <MenuItem value="" disabled>No areas for this person</MenuItem>
                         )}
-                      </Select>
+                      </Select>}
                     </TableCell>
                     <TableCell sx={cellSx}>
+                      {!grouped && isSil(row) && (
+                        <TextField size="small" label="SIL requisition no." value={row.requisitionNumber}
+                          onChange={(e) => updateRow(row.key, { requisitionNumber: e.target.value })}
+                          helperText="Billing starts after approval. PDF optional." sx={{ minWidth: 180, mb: 1 }} />
+                      )}
                       <MDButton component="label" variant="outlined" color="info" size="small" sx={{ whiteSpace: "nowrap" }}>
-                        <Icon sx={{ mr: 0.5 }}>upload_file</Icon> Upload invoice
+                        <Icon sx={{ mr: 0.5 }}>upload_file</Icon> {row.invoiceFile ? "Replace PDF" : "Upload invoice"}
                         <input
                           hidden
                           type="file"
-                          accept="image/*,application/pdf"
+                          accept={uploadMode ? "application/pdf,.pdf" : "image/*,application/pdf"}
+                          disabled={row.reading}
                           onChange={(e) => {
                             const file = e.target.files?.[0] || null;
                             if (file && file.size > MAX_DOCUMENT_SIZE) {
@@ -429,9 +501,9 @@ function AssignDialog({ open, onClose, companies }) {
                               e.target.value = "";
                               return;
                             }
-                            updateRow(row.key, { invoiceFile: file, uploadedDocument: null, readInfo: "" });
+                            updateRow(row.key, { invoiceFile: file, uploadedDocument: null, readInfo: "", requisitions: [] });
                             e.target.value = ""; // the same file can be chosen again after a cancelled upload
-                            if (file && row.type === "add_sales") readInvoice(row.key, file);
+                            if (file && uploadMode) readInvoice(row.key, file);
                           }}
                         />
                       </MDButton>
@@ -439,6 +511,16 @@ function AssignDialog({ open, onClose, companies }) {
                         <MDTypography variant="caption" display="block" color="text" sx={{ mt: 0.5, maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {row.invoiceFile.name}
                         </MDTypography>
+                      )}
+                      {grouped && (
+                        <details style={{ marginTop: 6, fontSize: 13 }}>
+                          <summary style={{ cursor: "pointer" }}>{row.requisitions.length} SIL requisition(s)</summary>
+                          <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
+                            {row.requisitions.map((entry) => (
+                              <li key={entry.requisitionNumber}>{entry.requisitionNumber} · {showIsoDate(entry.requisitionDate)} · {entry.requisitionStatus}</li>
+                            ))}
+                          </ul>
+                        </details>
                       )}
                       {row.reading && (
                         <MDTypography variant="caption" display="block" color="info" sx={{ mt: 0.25 }}>Reading the PDF…</MDTypography>
@@ -449,7 +531,7 @@ function AssignDialog({ open, onClose, companies }) {
                         </MDTypography>
                       )}
                     </TableCell>
-                    <TableCell sx={cellSx}>
+                    {!uploadMode && <TableCell sx={cellSx}>
                       <Select
                         value={row.assignTo || defaultAssignee}
                         displayEmpty
@@ -466,7 +548,7 @@ function AssignDialog({ open, onClose, companies }) {
                         <ListSubheader>Delivery boys</ListSubheader>
                         {deliveryBoys.map((person) => <MenuItem key={`db-${person.id}`} value={`delivery_boy:${person.id}`}>{person.name}</MenuItem>)}
                       </Select>
-                    </TableCell>
+                    </TableCell>}
                     <TableCell sx={cellSx}>
                       <TextField
                         size="small"
@@ -494,6 +576,7 @@ function AssignDialog({ open, onClose, companies }) {
             </TableBody>
           </Table>
         </TableContainer>
+        {!uploadMode && <>
         <MDBox mt={2} mb={1} display="flex" alignItems="center" justifyContent="space-between">
           <MDTypography variant="h6" fontWeight="medium" color="dark">Assigned documents</MDTypography>
           <MDBox display="flex" gap={0.75} flexWrap="wrap" justifyContent="flex-end">
@@ -532,6 +615,7 @@ function AssignDialog({ open, onClose, companies }) {
             <MDBox><MDTypography variant="button" fontWeight="medium" color="dark">No documents assigned yet</MDTypography><MDTypography variant="caption" display="block" color="text">Submitted documents and their status will appear here.</MDTypography></MDBox>
           </MDBox>}
         </TableContainer>
+        </>}
         <MDBox mt={1.5} display="flex" justifyContent="space-between" alignItems="center" gap={2}>
           <MDButton variant="text" color="info" size="small" onClick={addRow}>
             <Icon sx={{ mr: 0.5 }}>add</Icon> Add row
@@ -545,7 +629,7 @@ function AssignDialog({ open, onClose, companies }) {
       </DialogContent>
       <DialogActions>
       <MDButton color="dark" variant="outlined" onClick={handleClose}>Close</MDButton>
-        <MDButton color="info" variant="gradient" disabled={saving} onClick={handleSave}>{saving ? "Submitting…" : "Submit assignment"}</MDButton>
+        <MDButton color="info" variant="gradient" disabled={saving} onClick={handleSave}>{saving ? "Submitting…" : uploadMode ? "Queue Add Sales" : "Submit assignment"}</MDButton>
       </DialogActions>
     </Dialog>
   );
@@ -554,9 +638,11 @@ function AssignDialog({ open, onClose, companies }) {
 AssignDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  uploadMode: PropTypes.bool,
+  allowPastDates: PropTypes.bool,
   companies: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), name: PropTypes.string })),
 };
 
-AssignDialog.defaultProps = { companies: [] };
+AssignDialog.defaultProps = { companies: [], uploadMode: false, allowPastDates: false };
 
 export default AssignDialog;

@@ -73,6 +73,7 @@ const statusChip = (invoice) => {
 const FILTERS = [
   ["all", "All", () => true],
   ["not_created", "Not created", (i) => !i.created],
+  ["sil_queue", "SIL queue", (i) => Boolean(i.silRequisitionNumber) && !i.created && i.autoStatus !== "rejected"],
   ["created", "Created", (i) => i.created],
   ["delivered", "Delivered", (i) => i.status === "delivered"],
   ["cancelled", "Cancelled", (i) => i.status === "cancelled"],
@@ -95,11 +96,13 @@ const SUMMARY_TILES = [
 ];
 
 // Auto Add Sales result of an invoice not created yet.
-const AUTO_WAITING = ["needs_own", "waiting", "waiting_date"];
+const AUTO_WAITING = ["needs_own", "waiting", "waiting_date", "waiting_requisition", "waiting_stock"];
 const AUTO_LABEL = {
   needs_own: "Waiting for own approval",
   waiting: "Waiting for approval",
   waiting_date: "Waiting for invoice date",
+  waiting_requisition: "Waiting for requisition approval",
+  waiting_stock: "Waiting for stock",
   failed: "Not auto-created",
   rejected: "Rejected",
 };
@@ -171,7 +174,7 @@ function InvoiceReport() {
 
   const words = search.trim().toUpperCase().replace(/[^A-Z0-9 ]/g, "").split(/\s+/).filter(Boolean);
   const matches = (invoice) => FILTER_TEST[filter](invoice) && words.every((w) => [
-    invoice.invoiceNumber, invoice.outletName, invoice.staffName,
+    invoice.invoiceNumber, invoice.silRequisitionNumber, invoice.outletName, invoice.staffName,
   ].join(" ").toUpperCase().replace(/[^A-Z0-9 ]/g, "").includes(w));
 
   const shown = assignments
@@ -185,7 +188,7 @@ function InvoiceReport() {
         <div className="mb-5">
           <h1 className="m-0 text-2xl font-bold text-slate-800">Invoice Report</h1>
           <p className="m-0 mt-1 text-sm text-slate-500">
-            Add Sales tasks from Dashboard &gt; Assign, as soon as the invoice PDF is uploaded. Invoice numbers
+            Submissions from Delivery Manager &gt; Add Sales &gt; Upload Invoice. Invoice numbers
             read from the PDF are checked against Add Sales: created or not, delivered, cancelled, and payment updated.
             Invoices not in Add Sales yet are created automatically from the PDF (invoice no., date, outlet, amount,
             no. of items) with the Add Sales rules: only today&apos;s invoice date, and another day&apos;s bit or overdue
@@ -305,18 +308,19 @@ function InvoiceReport() {
                       {a.summary.cancelled > 0 && <Pill tone="rose">{`${a.summary.cancelled} cancelled`}</Pill>}
                       <Pill tone="sky">{`${a.summary.paymentUpdated} paid`}</Pill>
                       {a.summary.autoCreated > 0 && <Pill tone="violet">{`${a.summary.autoCreated} auto-created`}</Pill>}
-                      {a.autoSalesOff && <span className="badge badge-sm badge-outline">Auto Add Sales off for SIL</span>}
+                      {a.silRequisitionNumber && <span className="badge badge-sm badge-outline">Requisition {a.silRequisitionNumber}</span>}
+                      {a.autoSalesOff && <span className="badge badge-sm badge-outline">SIL requires a requisition</span>}
                     </div>
-                    <div className="tooltip" data-tip="Open the PDF">
+                    {a.hasPdf && <div className="tooltip" data-tip="Open the PDF">
                       <button type="button" className="btn btn-ghost btn-sm btn-circle" onClick={() => openPdf(a)}>
                         <MaterialIcon name="picture_as_pdf" />
                       </button>
-                    </div>
-                    <div className="tooltip" data-tip="Read the PDF again">
+                    </div>}
+                    {a.hasPdf && !a.silRequisitionNumber && <div className="tooltip" data-tip="Read the PDF again">
                       <button type="button" className="btn btn-ghost btn-sm btn-circle" onClick={() => reread(a)} disabled={rereading === a.id}>
                         {rereading === a.id ? <span className="loading loading-spinner loading-xs" /> : <MaterialIcon name="refresh" />}
                       </button>
-                    </div>
+                    </div>}
                   </div>
                   {isOpen && (
                     <>

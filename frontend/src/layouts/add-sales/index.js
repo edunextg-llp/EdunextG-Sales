@@ -11,6 +11,7 @@ import SalesInvoiceDialog from "layouts/add-sales/components/SalesInvoiceDialog"
 import OtherDayBitDialog, { isTodaysBit, todayDate, todayDayName } from "layouts/add-sales/components/OtherDayBitDialog";
 import PendingOverdueRequestsDialog from "layouts/add-sales/components/PendingOverdueRequestsDialog";
 import OtherDayRequestsDialog from "layouts/add-sales/components/OtherDayRequestsDialog";
+import AssignDialog from "layouts/dashboard/AssignDialog";
 import { useAuth } from "context/AuthContext";
 import { useCompanyTypeLookup } from "utils/companyTypes";
 import ReviewDialog from "layouts/overdue-requests/components/ReviewDialog";
@@ -96,6 +97,7 @@ function AddSales() {
   const [permissionDialog, setPermissionDialog] = useState(emptyPermissionDialog);
   const [pendingRequests, setPendingRequests] = useState([]);
   const [pendingOpen, setPendingOpen] = useState(false);
+  const [uploadInvoiceOpen, setUploadInvoiceOpen] = useState(false);
   const [review, setReview] = useState({ request: null, action: "approve" });
   const [invoiceDialog, setInvoiceDialog] = useState({
     open: false,
@@ -1437,6 +1439,10 @@ function AddSales() {
           description="Daily outlet price entry. Choose the date, staff type, company and marketing person, then add sales for each outlet."
           actions={(
             <>
+              <button type="button" onClick={() => setUploadInvoiceOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+                <Icon name="upload_file" /> Upload Invoice
+              </button>
               <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-600">
                 {displayOutlets.length > 0
                   ? `${displayOutlets.length} outlet${displayOutlets.length !== 1 ? "s" : ""}`
@@ -1457,6 +1463,10 @@ function AddSales() {
             </>
           )}
         />
+        {uploadInvoiceOpen && (
+          <AssignDialog open uploadMode allowPastDates={isAdmin} onClose={() => setUploadInvoiceOpen(false)}
+            companies={companyLookup.companies.filter((company) => Number(company.creates_sale_bill ?? 1) !== 0)} />
+        )}
 
         <Card className="mb-5">
           <div className="grid gap-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">

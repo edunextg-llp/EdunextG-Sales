@@ -1,5 +1,5 @@
 // Delivery Manager > Delivery: Tailwind CSS (no MUI). Sales sync, assign / save, suspense, history and print logic unchanged.
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 import SalesExcelButton from "components/SalesExcelButton";
 import DeliveryLogDialog from "./DeliveryLogDialog";
@@ -217,11 +217,16 @@ function Delivery() {
     fetchDeliveryBoys();
   }, [API]);
 
+  const latestFetchRef = useRef(0);
   const fetchSales = useCallback(async ({ silent = false } = {}) => {
+    // Only the newest of overlapping polls may update the list.
+    const requestId = ++latestFetchRef.current;
     try {
-      const response = await fetch(`${API}/staff/sales/by-date`);
+      const response = await fetch(`${API}/staff/sales/by-date`, { cache: "no-store" });
+      if (requestId !== latestFetchRef.current) return;
       if (response.ok) {
         const data = await response.json();
+        if (requestId !== latestFetchRef.current || !Array.isArray(data)) return;
         const serverById = new Map(data.map((row) => [row.id, row]));
         setSalesData((prev) =>
           // Suspense is always taken from the server, even for rows being edited.

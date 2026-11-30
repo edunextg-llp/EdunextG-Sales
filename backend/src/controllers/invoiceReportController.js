@@ -1,6 +1,6 @@
 import db from '../config/db.js';
 import { cloudinaryFileLinks } from '../utils/cloudinary.js';
-import { autoCreateSales, autoSalesOff } from '../services/autoAddSales.js';
+import { autoCreateSales, isSilCompany } from '../services/autoAddSales.js';
 import { companyInvoiceNo, dropsInPrefix, invoiceDetailsFromPdf, invoiceNumbersFromPdf } from '../utils/pdfInvoiceNumbers.js';
 
 // Report > Invoice Report.
@@ -154,7 +154,7 @@ const invoiceRow = (number, sales) => {
 export const getInvoiceReport = async (req, res) => {
     try {
         const { from, to, companyId } = req.query;
-        const where = ['a.document_url IS NOT NULL', "a.assignment_type = 'add_sales'", "a.status <> 'cancelled'"];
+        const where = ['(a.document_url IS NOT NULL OR a.sil_requisition_number IS NOT NULL)', "a.assignment_type = 'add_sales'", "a.status <> 'cancelled'"];
         const params = [];
         if (from) {
             if (!DATE.test(from)) return res.status(400).json({ error: 'From date is not valid.' });
@@ -172,7 +172,8 @@ export const getInvoiceReport = async (req, res) => {
         }
         const [rows] = await db.query(
             `SELECT a.id, DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, a.assignment_type, a.company_id, a.area,
-                    a.document_url, a.document_name, a.status, a.invoice_numbers, a.invoice_numbers_error,
+                    a.document_url, a.document_name, a.status, a.invoice_numbers, a.invoice_numbers_error, a.sil_requisition_number,
+                    billed.invoice_number AS sil_invoice_number,
                     a.invoice_details IS NOT NULL AS has_details, a.marketing_staff_id,
                     DATE_FORMAT(a.completed_at, '%Y-%m-%d %H:%i') AS completed_at,
                     c.name AS company_name, COALESCE(s.name, d.name) AS assignee_name, m.name AS marketing_staff_name
@@ -181,16 +182,22 @@ export const getInvoiceReport = async (req, res) => {
              LEFT JOIN staff m ON m.id = a.marketing_staff_id
              LEFT JOIN staff s ON a.assignee_type = 'staff' AND s.id = a.assignee_id
              LEFT JOIN delivery_boys d ON a.assignee_type = 'delivery_boy' AND d.id = a.assignee_id
+             LEFT JOIN purchase_requisitions pr ON pr.requisition_number = a.sil_requisition_number
+             LEFT JOIN staff_sales billed ON billed.id = pr.invoiced_sale_id
              WHERE ${where.join(' AND ')}
              ORDER BY a.work_date DESC, a.id DESC
              LIMIT ${MAX_ASSIGNMENTS}`,
             params
         );
-        const pdfRows = rows.filter(isPdf);
+        const pdfRows = rows.filter((row) => row.sil_requisition_number || isPdf(row));
 
         // Read the PDFs not read yet (one at a time; each is saved, so this happens once).
         const read = new Map();
         for (const row of pdfRows) {
+            if (row.sil_requisition_number) {
+                read.set(row.id, { numbers: [row.sil_requisition_number], error: null });
+                continue;
+            }
             const cached = parseList(row.invoice_numbers);
             // Read before Auto Add Sales existed (numbers only): read again for the invoice details.
             const needsDetails = cached && !Number(row.has_details);
@@ -217,7 +224,14 @@ export const getInvoiceReport = async (req, res) => {
             const value = companyInvoiceNo(number, companyName);
             return dropsInPrefix(companyName) && /^\d/.test(value) ? [value, `IN${value}`] : [value];
         };
-        const allKeys = [...new Set([...read.entries()].flatMap(([id, r]) => r.numbers.flatMap((n) => lookupKeys(n, companyOf.get(id)))).filter(Boolean))];
+        const silInvoiceOf = new Map(pdfRows.filter((row) => row.sil_requisition_number).map((row) => {
+            const key = companyInvoiceNo(row.sil_requisition_number, row.company_name);
+            return [row.id, autoOf.get(row.id)?.[key]?.invoiceNumber || row.sil_invoice_number];
+        }));
+        const allKeys = [...new Set([...read.entries()].flatMap(([id, r]) => {
+            const numbers = silInvoiceOf.has(id) ? [silInvoiceOf.get(id)] : r.numbers;
+            return numbers.filter(Boolean).flatMap((n) => lookupKeys(n, companyOf.get(id)));
+        }).filter(Boolean))];
         const sales = await salesByKey(allKeys);
         const salesFor = (number, companyName) => lookupKeys(number, companyName).flatMap((key) => sales.get(key) || []);
 
@@ -226,11 +240,13 @@ export const getInvoiceReport = async (req, res) => {
             // Same number twice in a PDF (e.g. IN5784885 and 5784885 for EVEREST) is listed once.
             const shownNumbers = [...new Set(numbers.map((number) => companyInvoiceNo(number, row.company_name)))];
             const invoices = shownNumbers.map((number) => {
-                const matched = salesFor(number, row.company_name).sort((x, y) => y.id - x.id);
+                const invoiceNumber = silInvoiceOf.has(row.id) ? silInvoiceOf.get(row.id) : number;
+                const matched = invoiceNumber ? salesFor(invoiceNumber, row.company_name).sort((x, y) => y.id - x.id) : [];
                 const auto = autoOf.get(row.id)?.[number];
                 return {
-                    ...invoiceRow(number, matched.length ? matched : null),
-                    autoCreated: auto?.status === 'created',
+                    ...invoiceRow(invoiceNumber || number, matched.length ? matched : null),
+                    silRequisitionNumber: row.sil_requisition_number,
+                    autoCreated: auto?.status === 'created' || Boolean(row.sil_requisition_number && /^SILAUTO/i.test(invoiceNumber || '')),
                     autoStatus: auto?.status || null,
                     autoError: auto && !['created', 'exists'].includes(auto.status) ? auto.reason : null,
                 };
@@ -242,12 +258,14 @@ export const getInvoiceReport = async (req, res) => {
                 type: row.assignment_type,
                 companyName: row.company_name,
                 area: row.area,
-                documentName: row.document_name,
+                documentName: row.document_name || row.sil_requisition_number,
+                hasPdf: Boolean(row.document_url && isPdf(row)),
+                silRequisitionNumber: row.sil_requisition_number,
                 assigneeName: row.assignee_name,
                 marketingStaffName: row.marketing_staff_name,
                 assignmentStatus: row.status,
                 markedAt: row.completed_at,
-                autoSalesOff: autoSalesOff(row.company_name),
+                autoSalesOff: isSilCompany(row.company_name) && !row.sil_requisition_number,
                 readError: error,
                 invoices,
                 summary: {
@@ -275,9 +293,9 @@ export const getInvoiceReport = async (req, res) => {
 // POST /api/staff/invoice-report/:id/reread: read the PDF again (e.g. after a reading error).
 export const rereadAssignment = async (req, res) => {
     try {
-        const [rows] = await db.query('SELECT id, document_url, document_name FROM document_assignments WHERE id = ?', [Number(req.params.id)]);
+        const [rows] = await db.query('SELECT id, document_url, document_name, sil_requisition_number FROM document_assignments WHERE id = ?', [Number(req.params.id)]);
         const row = rows[0];
-        if (!row || !row.document_url || !isPdf(row)) return res.status(404).json({ error: 'No invoice PDF on this assignment.' });
+        if (!row || row.sil_requisition_number || !row.document_url || !isPdf(row)) return res.status(404).json({ error: 'No readable invoice PDF on this assignment.' });
         const result = await readAssignment(row);
         if (result.error) return res.status(422).json({ error: result.error });
         return res.json({ message: `Found ${result.numbers.length} invoice number(s).`, count: result.numbers.length });

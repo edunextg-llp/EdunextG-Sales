@@ -126,6 +126,21 @@ export async function ensureSchema() {
         // and what happened when its Add Sales entry was created (created / why not).
         await tryQuery(connection, `ALTER TABLE document_assignments ADD COLUMN invoice_details JSON NULL`, 'invoice_details on document assignments');
         await tryQuery(connection, `ALTER TABLE document_assignments ADD COLUMN auto_sales JSON NULL`, 'auto_sales on document assignments');
+        try {
+            await connection.query('ALTER TABLE document_assignments ADD COLUMN allow_past_sale_date TINYINT(1) NOT NULL DEFAULT 0');
+        } catch (error) {
+            if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
+        try {
+            await connection.query('ALTER TABLE document_assignments ADD COLUMN sil_requisition_number VARCHAR(50) NULL');
+        } catch (error) {
+            if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
+        try {
+            await connection.query('ALTER TABLE document_assignments ADD UNIQUE KEY uq_document_assignments_sil_req (sil_requisition_number)');
+        } catch (error) {
+            if (error.code !== 'ER_DUP_KEYNAME') throw error;
+        }
 
         await tryQuery(
             connection,
@@ -735,6 +750,29 @@ export async function ensureSchema() {
             `ALTER TABLE staff_sales ADD COLUMN invoice_number VARCHAR(100) NOT NULL DEFAULT ''`,
             'invoice_number on staff_sales'
         );
+        try {
+            await connection.query(`ALTER TABLE staff_sales ADD COLUMN auto_sil_invoice_number VARCHAR(100)
+                GENERATED ALWAYS AS (CASE WHEN UPPER(LEFT(invoice_number, 7)) = 'SILAUTO' THEN UPPER(invoice_number) ELSE NULL END) STORED`);
+        } catch (error) {
+            if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
+        try {
+            await connection.query('ALTER TABLE staff_sales ADD UNIQUE KEY uq_staff_sales_auto_sil_invoice (auto_sil_invoice_number)');
+        } catch (error) {
+            if (error.code !== 'ER_DUP_KEYNAME') throw error;
+        }
+        try {
+            await connection.query(`ALTER TABLE staff_sales ADD COLUMN sil_invoice_number_key VARCHAR(100)
+                GENERATED ALWAYS AS (CASE WHEN LEFT(UPPER(TRIM(invoice_number)), 3) = 'SIL'
+                    AND SUBSTRING(TRIM(invoice_number), 4, 1) BETWEEN '0' AND '9' THEN UPPER(TRIM(invoice_number)) ELSE NULL END) STORED`);
+        } catch (error) {
+            if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+        }
+        try {
+            await connection.query('ALTER TABLE staff_sales ADD UNIQUE KEY uq_staff_sales_sil_invoice (sil_invoice_number_key)');
+        } catch (error) {
+            if (error.code !== 'ER_DUP_KEYNAME') throw error;
+        }
         await tryQuery(
             connection,
             `ALTER TABLE staff_sales ADD COLUMN cancellation_reason TEXT NULL`,

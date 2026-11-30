@@ -99,11 +99,17 @@ function Packaging() {
     return `${formatDate(datePart)}${timePart ? ` ${timePart.slice(0, 5)}` : ""}`;
   };
 
+  const latestFetchRef = useRef(0);
   const fetchSales = useCallback(async ({ silent = false } = {}) => {
+    // Polls can overlap on a slow server; only the newest request may update the list,
+    // otherwise an older response (without just-added sales) overwrites a newer one.
+    const requestId = ++latestFetchRef.current;
     try {
-      const response = await fetch(`${API}/staff/sales/by-date?scope=packaging`);
+      const response = await fetch(`${API}/staff/sales/by-date?scope=packaging`, { cache: "no-store" });
+      if (requestId !== latestFetchRef.current) return;
       if (response.ok) {
         const data = await response.json();
+        if (requestId !== latestFetchRef.current || !Array.isArray(data)) return;
         setSalesData((prev) =>
           mergeSalesRows(
             data,

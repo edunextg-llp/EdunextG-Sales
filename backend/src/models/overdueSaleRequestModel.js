@@ -34,6 +34,9 @@ export function cleanSaleForRequest(sale = {}) {
                 qty: Number(line.qty) || 0,
                 rate: Number(line.rate) || 0,
                 lineTotal: Number(line.lineTotal ?? line.line_total) || 0,
+                ...(line.mrp != null ? { mrp: line.mrp } : {}),
+                ...(line.batchNumber ? { batchNumber: String(line.batchNumber) } : {}),
+                ...(line.expiryDate ? { expiryDate: String(line.expiryDate) } : {}),
             })).filter((line) => line.productErpId && line.productErpId !== '__existing_sale__' && line.qty > 0)
             : [],
     };

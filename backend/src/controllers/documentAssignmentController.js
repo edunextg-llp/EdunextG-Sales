@@ -1,7 +1,8 @@
 import db from '../config/db.js';
 import { readAssignmentInBackground } from './invoiceReportController.js';
-import { decideOwnApproval, listOwnApprovals, staffForSalesman } from '../services/autoAddSales.js';
-import { invoiceDetailsFromPdf } from '../utils/pdfInvoiceNumbers.js';
+import { autoCreateSales, decideOwnApproval, isSilCompany, listOwnApprovals, staffForSalesman } from '../services/autoAddSales.js';
+import PurchaseRequisitionModel from '../models/purchaseRequisitionModel.js';
+import { invoiceDetailsFromPdf, salesUploadDetailsFromPdf } from '../utils/pdfInvoiceNumbers.js';
 import { todayDate } from '../models/otherDaySaleRequestModel.js';
 import { uploadBufferToCloudinary, isCloudinaryConfigured, cloudinaryFileLinks, createAssignmentUploadSignature, verifyAssignmentUpload } from '../utils/cloudinary.js';
 
@@ -22,14 +23,27 @@ export async function signAssignmentUpload(req, res) {
   }
 }
 
-export async function create(req, res) {
+export function createInvoiceUpload(req, res) {
+  return create(req, res, 'add_sales');
+}
+
+export async function create(req, res, forcedType) {
   try {
-    const { workDate, type, companyId, marketingStaffId, area, assignTo } = req.body || {};
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(workDate || ''))) return res.status(400).json({ error: 'Choose a valid date.' });
-    if (type === 'add_sales' && (workDate < todayDate() || workDate > lastAddSalesDay())) {
-      return res.status(400).json({ error: `Add Sales can be assigned only from ${showIso(todayDate())} to ${showIso(lastAddSalesDay())}.` });
+    const { workDate, type: requestedType, companyId, marketingStaffId, area, assignTo } = req.body || {};
+    const type = typeof forcedType === 'string' ? forcedType : requestedType;
+    const allowPast = forcedType === 'add_sales' && req.user?.role === 'admin';
+    if (type === 'add_sales' && forcedType !== 'add_sales') {
+      return res.status(400).json({ error: 'Use Delivery Manager → Add Sales → Upload Invoice.' });
     }
-    if (!['pending', 'printing', 'add_sales', 'pending_works', 'others'].includes(type) || !companyId || !marketingStaffId || !area || !assignTo) return res.status(400).json({ error: 'Complete all required assignment fields.' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(workDate || ''))) return res.status(400).json({ error: 'Choose a valid date.' });
+    if (type === 'add_sales' && outOfRange({ date: workDate }, allowPast)) {
+      return res.status(400).json({
+        error: allowPast ? `Add Sales can be uploaded only up to ${showIso(lastAddSalesDay())}.`
+          : `Add Sales can be assigned only from ${showIso(todayDate())} to ${showIso(lastAddSalesDay())}.`,
+      });
+    }
+    const invoiceUpload = forcedType === 'add_sales';
+    if (!['pending', 'printing', 'add_sales', 'pending_works', 'others'].includes(type) || !companyId || !marketingStaffId || !area || (!invoiceUpload && !assignTo)) return res.status(400).json({ error: 'Complete all required assignment fields.' });
     const remarks = String(req.body?.remarks || '').trim();
     if (remarks.length > 500) return res.status(400).json({ error: 'Remarks must be 500 characters or less.' });
     const [marketingPerson] = await db.query(`SELECT s.id FROM staff s
@@ -37,13 +51,42 @@ export async function create(req, res) {
         AND (s.company_id=? OR EXISTS (SELECT 1 FROM staff_companies sc WHERE sc.staff_id=s.id AND sc.company_id=?)) LIMIT 1`,
     [Number(marketingStaffId), Number(companyId), Number(companyId)]);
     if (!marketingPerson.length) return res.status(400).json({ error: 'Choose an active marketing person from this company.' });
-    const [kind, idText] = String(assignTo).split(':');
+    const uploaderDeliveryId = ['delivery_boy', 'packaging_staff'].includes(req.user?.role) ? req.user.deliveryBoyId : null;
+    const assignment = invoiceUpload
+      ? (uploaderDeliveryId ? `delivery_boy:${uploaderDeliveryId}` : `staff:${marketingStaffId}`)
+      : assignTo;
+    const [kind, idText] = String(assignment).split(':');
     const assigneeId = Number(idText);
     if (!['staff', 'delivery_boy'].includes(kind) || !Number.isInteger(assigneeId)) return res.status(400).json({ error: 'Choose a valid person.' });
     const table = kind === 'delivery_boy' ? 'delivery_boys' : 'staff';
-    const categoryCondition = kind === 'staff' ? " AND staff_category='company_staff'" : '';
+    const categoryCondition = kind === 'staff'
+      ? (invoiceUpload ? " AND (staff_category IS NULL OR staff_category='company_staff')" : " AND staff_category='company_staff'")
+      : '';
     const [eligible] = await db.query(`SELECT id FROM ${table} WHERE id=? AND is_active=1${categoryCondition} LIMIT 1`, [assigneeId]);
     if (!eligible.length) return res.status(400).json({ error: 'Choose an active person.' });
+    const [[company]] = await db.execute('SELECT name, creates_sale_bill FROM companies WHERE id = ?', [Number(companyId)]);
+    const sil = type === 'add_sales' && isSilCompany(company?.name);
+    const requisitionNumber = String(req.body?.requisitionNumber || '').trim().toUpperCase();
+    let requisition = null;
+    if (sil) {
+      if (Number(company.creates_sale_bill) === 0) return res.status(400).json({ error: 'Sale bills are turned off for SIL.' });
+      if (!requisitionNumber || requisitionNumber.length > 50) return res.status(400).json({ error: 'Enter the SIL requisition number.' });
+      requisition = await PurchaseRequisitionModel.getByNumber(requisitionNumber);
+      if (!requisition || Number(requisition.company_id) !== Number(companyId) || Number(requisition.staff_id) !== Number(marketingStaffId)) {
+        return res.status(400).json({ error: 'Choose a SIL requisition belonging to this marketing person.' });
+      }
+      if (workDate !== requisition.requisition_date) {
+        return res.status(400).json({ error: `The sale date must match the requisition date, ${showIso(requisition.requisition_date)}.` });
+      }
+      const [[queued]] = await db.execute('SELECT id FROM document_assignments WHERE sil_requisition_number = ?', [requisition.requisition_number]);
+      if (queued) return res.status(409).json({ error: 'This SIL requisition is already in the Add Sales queue.' });
+      if (requisition.status === 'invoiced') {
+        return res.status(409).json({ error: 'This SIL requisition already has an invoice.' });
+      }
+      if (['draft', 'cancelled'].includes(requisition.status)) {
+        return res.status(409).json({ error: `This requisition is ${requisition.status}. Submit it for approval before billing.` });
+      }
+    }
     let documentUrl = null;
     let documentName = null;
     const signedUrl = String(req.body?.documentUrl || '').trim();
@@ -72,17 +115,30 @@ export async function create(req, res) {
     }
     // Add Sales with an invoice: no need for the assignee to mark it Done. The PDF is read now
     // (IN-5784-885 -> IN5784885), shows in Report > Invoice Report, and Auto Add Sales runs.
-    const autoDone = type === 'add_sales' && Boolean(documentUrl);
-    // Add Sales: a PDF with a past-day invoice is not accepted (previous day Add Sales is not allowed).
-    if (autoDone && /\.pdf$/i.test(String(documentName || ''))) {
-      const past = await pastDayInvoices(req.file ? req.file.buffer : documentUrl);
+    const autoDone = type === 'add_sales' && (Boolean(documentUrl) || sil);
+    if (type === 'add_sales' && !sil && (!documentUrl || !/\.pdf$/i.test(documentName || ''))) {
+      return res.status(400).json({ error: 'Upload an invoice PDF for Auto Add Sales.' });
+    }
+    if (autoDone && !sil && /\.pdf$/i.test(String(documentName || ''))) {
+      const past = (await readDetails(req.file ? req.file.buffer : documentUrl)).filter((detail) => outOfRange(detail, allowPast));
       if (past.length) return res.status(400).json({ error: pastDayMessage(past) });
     }
-    const [result] = await db.query(`INSERT INTO document_assignments (work_date, assignment_type, company_id, marketing_staff_id, area, document_url, document_name, assignee_type, assignee_id, status, completed_at, created_by, remarks)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${autoDone ? 'NOW()' : 'NULL'}, ?, ?)`, [workDate, type, Number(companyId), Number(marketingStaffId), area, documentUrl, documentName, kind, assigneeId, autoDone ? 'done' : 'assigned', req.user?.id || null, remarks || null]);
-    if (autoDone) readAssignmentInBackground(result.insertId);
-    return res.status(201).json({ id: result.insertId, message: 'Document assigned.' });
+    const [result] = await db.query(`INSERT INTO document_assignments (work_date, assignment_type, company_id, marketing_staff_id, area, document_url, document_name, assignee_type, assignee_id, status, completed_at, created_by, remarks, sil_requisition_number, invoice_numbers, invoice_details, allow_past_sale_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${autoDone ? 'NOW()' : 'NULL'}, ?, ?, ?, ?, ?, ?)`, [
+      workDate, type, Number(companyId), Number(marketingStaffId), requisition?.location_name || area, documentUrl, documentName, kind, assigneeId,
+      autoDone ? 'done' : 'assigned', req.user?.id || null, remarks || null,
+      requisition?.requisition_number || null,
+      requisition ? JSON.stringify([requisition.requisition_number]) : null,
+      requisition ? JSON.stringify([{ invoiceNo: requisition.requisition_number, requisitionNumber: requisition.requisition_number, date: workDate }]) : null,
+      allowPast ? 1 : 0,
+    ]);
+    if (sil) void autoCreateSales(result.insertId).catch((error) => console.error('SIL automatic billing failed:', error));
+    else if (autoDone) readAssignmentInBackground(result.insertId);
+    return res.status(201).json({ id: result.insertId, message: autoDone ? 'Submitted to the Add Sales queue.' : 'Document assigned.' });
   } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY' && String(error.message).includes('uq_document_assignments_sil_req')) {
+      return res.status(409).json({ error: 'This SIL requisition is already in the Add Sales queue.' });
+    }
     console.error('Create document assignment failed:', error);
     return res.status(500).json({ error: 'Unable to assign document.' });
   }
@@ -181,13 +237,16 @@ export async function reopen(req, res) {
 }
 
 // Invoices in an Add Sales PDF dated before today (IST). source: PDF buffer or its Cloudinary URL.
-async function readDetails(source) {
-  if (typeof source !== 'string') return invoiceDetailsFromPdf(source);
+async function readPdfBuffer(source) {
+  if (typeof source !== 'string') return source;
   const response = await fetch(cloudinaryFileLinks(source).viewUrl);
   if (!response.ok) throw new Error('The invoice PDF could not be downloaded.');
-  return invoiceDetailsFromPdf(await response.arrayBuffer());
+  return response.arrayBuffer();
 }
-// Add Sales takes today and the next ADD_SALES_FUTURE_DAYS days only (IST).
+async function readDetails(source) {
+  return invoiceDetailsFromPdf(await readPdfBuffer(source));
+}
+// Non-admin uploads start today. All uploads share the same future limit (IST).
 const ADD_SALES_FUTURE_DAYS = 2;
 const showIso = (iso) => String(iso || '').split('-').reverse().join('-');
 function lastAddSalesDay() {
@@ -195,10 +254,7 @@ function lastAddSalesDay() {
   date.setUTCDate(date.getUTCDate() + ADD_SALES_FUTURE_DAYS);
   return date.toISOString().slice(0, 10);
 }
-const outOfRange = (d) => d.date && (d.date < todayDate() || d.date > lastAddSalesDay());
-async function pastDayInvoices(source) {
-  return (await readDetails(source)).filter(outOfRange);
-}
+const outOfRange = (d, allowPast) => d.date && ((!allowPast && d.date < todayDate()) || d.date > lastAddSalesDay());
 const pastDayMessage = (bad) => {
   const dates = [...new Set(bad.map((d) => showIso(d.date)))].join(', ');
   const past = bad.some((d) => d.date < todayDate());
@@ -206,7 +262,7 @@ const pastDayMessage = (bad) => {
     + (past ? 'Previous day Add Sales is not allowed.' : `Add Sales can be uploaded only up to ${showIso(lastAddSalesDay())}.`);
 };
 
-// POST /api/staff/document-assignments/read-invoice (Dashboard > Assign, type Add Sales)
+// POST /api/staff/document-assignments/read-invoice (Add Sales > Upload Invoice)
 // The invoice PDF was just uploaded (signed upload): read it to fill Company, Date and Marketing Person.
 export async function readInvoiceForAssign(req, res) {
   try {
@@ -219,9 +275,50 @@ export async function readInvoiceForAssign(req, res) {
       signature: String(req.body?.uploadSignature || ''),
     });
     if (!valid) return res.status(400).json({ error: 'The uploaded invoice could not be verified.' });
-    const details = await readDetails(documentUrl);
+    const { invoices: details, requisitions } = await salesUploadDetailsFromPdf(await readPdfBuffer(documentUrl));
+    if (requisitions.length) {
+      const [matches] = await db.query(
+        `SELECT pr.requisition_number, pr.status, pr.company_id, c.name AS company_name,
+                pr.staff_id, s.name AS staff_name, sc.location_name,
+                DATE_FORMAT(pr.created_at, '%Y-%m-%d') AS requisition_date, queued.id AS queue_id
+         FROM purchase_requisitions pr
+         JOIN companies c ON c.id = pr.company_id
+         JOIN staff s ON s.id = pr.staff_id
+         JOIN staff_counters sc ON sc.id = pr.outlet_id
+         LEFT JOIN document_assignments queued ON queued.sil_requisition_number = pr.requisition_number
+         WHERE UPPER(pr.requisition_number) IN (?)`,
+        [requisitions]
+      );
+      const byNumber = new Map(matches.map((row) => [row.requisition_number.toUpperCase(), row]));
+      const ready = [];
+      const skipped = [];
+      for (const number of requisitions) {
+        const requisition = byNumber.get(number);
+        if (!requisition || !isSilCompany(requisition.company_name)) {
+          skipped.push(`${number}: SIL requisition not found`);
+        } else if (['draft', 'cancelled', 'invoiced'].includes(requisition.status)) {
+          skipped.push(`${number}: ${requisition.status}`);
+        } else if (requisition.queue_id) {
+          skipped.push(`${number}: already queued`);
+        } else if (outOfRange({ date: requisition.requisition_date }, req.user?.role === 'admin')) {
+          skipped.push(`${number}: requisition date ${showIso(requisition.requisition_date)} is outside your upload range`);
+        } else {
+          ready.push({
+            requisitionNumber: requisition.requisition_number,
+            requisitionStatus: requisition.status,
+            requisitionDate: requisition.requisition_date,
+            companyId: requisition.company_id,
+            companyName: requisition.company_name,
+            marketingStaffId: requisition.staff_id,
+            marketingStaffName: requisition.staff_name,
+            area: requisition.location_name,
+          });
+        }
+      }
+      return res.json({ requisitions: ready, skipped });
+    }
     if (!details.length) return res.json({ invoiceCount: 0 });
-    const past = details.filter(outOfRange);
+    const past = details.filter((detail) => outOfRange(detail, req.user?.role === 'admin'));
     if (past.length) return res.json({ invoiceCount: details.length, pastDay: true, error: pastDayMessage(past) });
     const mostCommon = (values) => {
       const counts = new Map();

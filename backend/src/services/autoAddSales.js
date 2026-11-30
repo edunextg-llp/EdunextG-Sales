@@ -2,6 +2,7 @@ import db from '../config/db.js';
 import StaffModel from '../models/staffModel.js';
 import CompanyModel from '../models/companyModel.js';
 import DeliveryBoyModel from '../models/deliveryBoyModel.js';
+import PurchaseRequisitionModel from '../models/purchaseRequisitionModel.js';
 import OtherDaySaleRequestModel, { isTodaysBit, todayDate, todayDayName } from '../models/otherDaySaleRequestModel.js';
 import OverdueSaleRequestModel, { cleanSaleForRequest, getOverdueOutlets, SELF_APPROVE_OVERDUE_DAYS } from '../models/overdueSaleRequestModel.js';
 import { createSalesFromRequest } from '../controllers/overdueSaleRequestController.js';
@@ -13,18 +14,18 @@ import { companyInvoiceNo, dropsInPrefix } from '../utils/pdfInvoiceNumbers.js';
 // PDF (invoice no. [EVEREST without "IN"], date, outlet, Net Payable amount, no. of items), under the
 // outlet's staff. The same rules as the Add Sales page apply, with the task's Assign To person as the
 // one adding the sale (their permissions):
-//   - the invoice date must be today (a past day is never created; a future day waits for that day);
+//   - future invoices wait until their date, and admins may upload invoices for past dates;
 //   - another day's bit or overdue credit needs permission. If the assignee has the own permission,
 //     they approve it with a reason in their portal (Auto Add Sales approval); otherwise a request
 //     goes to admin / the approver tier and the sale is created once it is approved.
-// Not for SIL for now.
+// SIL uses approved requisition lines and a generated invoice number.
 //
 // document_assignments.auto_sales holds the result per invoice:
 //   created | exists | rejected                 -> final
 //   needs_own | waiting | waiting_date | failed -> checked again on the next run
 
-const AUTO_SALES_OFF = new Set(['SIL']);
-export const autoSalesOff = (companyName) => AUTO_SALES_OFF.has(String(companyName || '').trim().toUpperCase());
+export const isSilCompany = (companyName) => String(companyName || '').trim().toUpperCase() === 'SIL';
+const isStockError = (message) => /insufficient stock|not available in current stock|physical stock is not available|no dms stock upload/i.test(message || '');
 const FINAL = new Set(['created', 'exists', 'rejected']);
 const RETRY_EVERY_MS = 5 * 60 * 1000;
 const RETRY_DAYS = 7;
@@ -143,21 +144,74 @@ async function existingSale(number, companyName) {
 // One invoice. ownApproval = { note } when the assignee approves in their portal.
 async function processInvoice(task, detail, actor, ownApproval = null) {
     const number = companyInvoiceNo(detail.invoiceNo, task.company_name);
-    const existing = await existingSale(number, task.company_name);
-    if (existing) return { status: 'exists', saleId: existing.id };
+    const sil = isSilCompany(task.company_name);
+    let requisition = null;
+    let lineItems = [];
+    if (sil) {
+        requisition = await PurchaseRequisitionModel.getByNumber(task.sil_requisition_number);
+        if (!requisition || Number(requisition.company_id) !== Number(task.company_id)
+            || Number(requisition.staff_id) !== Number(task.marketing_staff_id)) {
+            return { status: 'rejected', reason: 'This SIL requisition does not belong to the selected company and marketing person.' };
+        }
+        if (requisition.status === 'invoiced') {
+            return { status: 'exists', saleId: requisition.invoiced_sale_id, invoiceNumber: requisition.invoiced_invoice_number };
+        }
+        if (task.work_date !== requisition.requisition_date) {
+            if (Number(task.allow_past_sale_date) !== 1 || !requisition.requisition_date) {
+                return { status: 'failed', final: true, reason: `Queued sale date must match requisition date ${showDate(requisition.requisition_date)}.` };
+            }
+            const [updated] = await db.execute(
+                `UPDATE document_assignments SET work_date = ?, invoice_details = JSON_SET(invoice_details, '$[0].date', ?),
+                    auto_sales = NULL WHERE id = ? AND work_date = ? AND allow_past_sale_date = 1 AND status <> 'cancelled'`,
+                [requisition.requisition_date, requisition.requisition_date, task.id, task.work_date]
+            );
+            if (!updated.affectedRows) return { status: 'waiting', reason: 'The queued requisition date changed. Rechecking the original date.' };
+            task.work_date = requisition.requisition_date;
+            ownApproval = null;
+        }
+        if (requisition.status === 'cancelled') return { status: 'rejected', reason: 'The SIL requisition was cancelled.' };
+        if (requisition.status !== 'approved') return { status: 'waiting_requisition', reason: 'Waiting for SIL requisition approval.' };
+        lineItems = requisition.items.map((item) => {
+            const qty = Number(item.quantity);
+            const gst = Number(item.gst_percent) || 5;
+            const rate = Math.round((Number(item.rate) * (1 + gst / 100) + Number.EPSILON) * 100) / 100;
+            return {
+                productErpId: String(item.product_erp_id || '').trim(),
+                productName: item.product_name,
+                productDivision: item.product_division,
+                variantName: item.variant_name,
+                qty, rate, lineTotal: Math.round(qty * rate * 100) / 100,
+                mrp: item.mrp, batchNumber: item.batch_number, expiryDate: item.expiry_date,
+            };
+        });
+        if (!lineItems.length || lineItems.some((item) => !item.productErpId || !(item.qty > 0) || !(item.rate >= 0))) {
+            return { status: 'failed', reason: 'The approved requisition has missing or invalid product lines.' };
+        }
+        detail = {
+            ...detail, outletName: requisition.outlet_name, date: requisition.requisition_date, itemCount: lineItems.length,
+            amount: lineItems.reduce((sum, item) => sum + item.lineTotal, 0),
+        };
+    } else {
+        const existing = await existingSale(number, task.company_name);
+        if (existing) return { status: 'exists', saleId: existing.id };
+    }
     if (!detail.outletName && !detail.outletErpId) return { status: 'failed', reason: 'Outlet not found in the PDF.' };
     if (!(Number(detail.amount) > 0)) return { status: 'failed', reason: 'Invoice amount not found in the PDF.' };
     if (!(Number(detail.itemCount) > 0)) return { status: 'failed', reason: 'No. of items not found in the PDF.' };
     if (!detail.date) return { status: 'failed', reason: 'Invoice date not found in the PDF.' };
 
-    const { outlet, error } = await findOutlet(task, detail);
+    const { outlet, error } = requisition ? { outlet: {
+        id: requisition.outlet_id, staff_id: requisition.staff_id, outlet_name: requisition.outlet_name,
+        outlet_erp_id: requisition.outlet_erp_id, day: requisition.outlet_day,
+    } } : await findOutlet(task, detail);
     if (!outlet) return { status: 'failed', reason: error };
 
     const staffId = Number(outlet.staff_id);
     const saleDate = detail.date;
     const sale = {
         outletId: Number(outlet.id),
-        invoiceNumber: number,
+        invoiceNumber: sil ? '' : number,
+        ...(sil ? { requisitionNumber: requisition.requisition_number, lineItems } : {}),
         itemCount: Number(detail.itemCount),
         price: Math.round(Number(detail.amount) * 100) / 100,
     };
@@ -166,7 +220,9 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
         outletId: sale.outletId, outletErpId: outlet.outlet_erp_id || '', outletName: outlet.outlet_name || '',
         outletDay: outlet.day || '', todayDay: todayDayName(),
     };
-    const note = `Auto Add Sales: invoice ${number} (Dashboard > Assign #${task.id})`;
+    const note = `Auto Add Sales: ${sil ? 'requisition' : 'invoice'} ${number} (Upload Invoice #${task.id})`;
+    const dateCheckForSale = () => checkDate(saleDate, base, sil || Number(task.allow_past_sale_date) === 1);
+    if (sil && saleDate > todayDate()) return dateCheckForSale();
     const save = async () => {
         const [sticker] = await StaffModel.saveSales(staffId, saleDate, [{
             ...sale, paymentMode: 'cash', deliveryBoyId: null, vehicleNo: null,
@@ -179,18 +235,22 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
     if (overdue) {
         const days = Number(overdue.maxOverdueDays);
         const [latest] = await OverdueSaleRequestModel.getLatestForSale({ staffId, saleDate, outletIds: [sale.outletId] });
+        if (sil && latest && ['approved', 'pending', 'awaiting_staff'].includes(latest.status)
+            && !latest.sales_payload?.sales?.some((item) => item.requisitionNumber === sale.requisitionNumber)) {
+            return { ...base, status: 'waiting', reason: 'Another sale for this outlet is already awaiting or using overdue approval.' };
+        }
         if (latest?.status === 'approved') {
             const result = await createSalesFromRequest(latest);
-            if (!result.created) return { ...base, status: 'failed', reason: result.error };
+            if (!result.created) return { ...base, status: sil && isStockError(result.error) ? 'waiting_stock' : 'failed', reason: result.error };
             return { ...base, status: 'created', saleId: result.sales?.[0]?.saleId || null, via: `overdue request #${latest.id}` };
         }
         if (latest && ['pending', 'awaiting_staff'].includes(latest.status)) {
             return { ...base, status: 'waiting', kind: 'overdue', days, requestId: latest.id, reason: `Overdue ${days} days: waiting for approval (request #${latest.id}).` };
         }
-        if (latest?.status === 'rejected') {
+        if (latest?.status === 'rejected' && (!sil || latest.sales_payload?.sales?.some((item) => item.requisitionNumber === sale.requisitionNumber))) {
             return { ...base, status: 'rejected', reason: `Overdue request #${latest.id} was rejected.` };
         }
-        const dateCheck = checkDate(saleDate, base);
+        const dateCheck = dateCheckForSale();
         if (dateCheck) return dateCheck;
         const own = canUseOwnOverduePermission(actor, days, sale.price);
         const ownKind = days > SELF_APPROVE_OVERDUE_DAYS ? 'own' : '7day';
@@ -229,7 +289,9 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
     }
 
     // Another day's bit: approved request, own permission, or send a request.
-    if (!isTodaysBit(outlet.day)) {
+    const bitDay = sil || Number(task.allow_past_sale_date) === 1
+        ? todayDayName(new Date(`${saleDate}T00:00:00Z`)) : todayDayName();
+    if (!isTodaysBit(outlet.day, bitDay)) {
         const approved = await OtherDaySaleRequestModel.findApproved({ staffId, saleDate, outletIds: [sale.outletId] });
         if (approved.length) {
             const claimed = await OtherDaySaleRequestModel.claim([approved[0].id]);
@@ -243,7 +305,7 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
                 }
             }
         }
-        const dateCheck = checkDate(saleDate, base);
+        const dateCheck = dateCheckForSale();
         if (dateCheck) return dateCheck;
         const [latest] = await OtherDaySaleRequestModel.getLatestForSale({ staffId, saleDate, outletIds: [sale.outletId] });
         if (latest?.status === 'pending') {
@@ -251,7 +313,7 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
         }
         if (latest?.status === 'rejected') return { ...base, status: 'rejected', reason: `Other-day request #${latest.id} was rejected.` };
         if (canOwnOtherDay(actor) && !ownApproval) {
-            return { ...base, status: 'needs_own', kind: 'other_day', reason: `${outlet.day} bit outlet (today ${todayDayName()}): ${actor.name} can approve it on own permission.` };
+            return { ...base, status: 'needs_own', kind: 'other_day', reason: `${outlet.day} bit outlet (bill date is ${bitDay}): ${actor.name} can approve it on own permission.` };
         }
         if (canOwnOtherDay(actor) && ownApproval) {
             const saleId = await save();
@@ -266,16 +328,15 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
         return { ...base, status: 'waiting', kind: 'other_day', requestId: request?.id || null, reason: `${outlet.day} bit outlet: sent for other-day approval${request?.id ? ` (request #${request.id})` : ''}.` };
     }
 
-    const dateCheck = checkDate(saleDate, base);
+    const dateCheck = dateCheckForSale();
     if (dateCheck) return dateCheck;
     const saleId = await save();
     return { ...base, status: 'created', saleId };
 }
 
-// Only today's invoices are created: a past day never, a future day when that day comes.
-function checkDate(saleDate, base) {
+function checkDate(saleDate, base, allowPast = false) {
     const today = todayDate();
-    if (saleDate < today) {
+    if (saleDate < today && !allowPast) {
         return { ...base, status: 'failed', final: true, reason: `Invoice date ${showDate(saleDate)} is a past day. Previous day Add Sales is not allowed.` };
     }
     if (saleDate > today) {
@@ -285,7 +346,8 @@ function checkDate(saleDate, base) {
 }
 
 const TASK_SELECT = `SELECT a.id, a.status, a.assignment_type, a.company_id, a.marketing_staff_id, a.assignee_type, a.assignee_id,
-        a.invoice_details, a.auto_sales, DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, c.name AS company_name
+        a.invoice_details, a.auto_sales, a.sil_requisition_number, a.allow_past_sale_date,
+        DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, c.name AS company_name
      FROM document_assignments a
      LEFT JOIN companies c ON c.id = a.company_id`;
 
@@ -296,7 +358,7 @@ async function loadTask(id) {
 
 const taskIsOn = async (task) => {
     if (!task || task.assignment_type !== 'add_sales' || task.status === 'cancelled') return false;
-    if (autoSalesOff(task.company_name)) return false;
+    if (isSilCompany(task.company_name) && !task.sil_requisition_number) return false;
     const company = await CompanyModel.getByName(task.company_name);
     return !(company && Number(company.creates_sale_bill) === 0);
 };
@@ -318,17 +380,25 @@ export async function autoCreateSales(assignmentId) {
             const key = companyInvoiceNo(detail.invoiceNo, task.company_name);
             if (FINAL.has(results[key]?.status) || results[key]?.final) continue;
             let result;
+            const originalDate = task.work_date;
             try {
-                result = await processInvoice(task, detail, actor);
+                result = await processInvoice(task, detail, actor, results[key]?.ownApproval || null);
             } catch (error) {
                 console.error(`Auto Add Sales: assignment ${id}, invoice ${key} failed:`, error);
-                result = { status: 'failed', reason: String(error?.message || 'Could not create the sale.').slice(0, 200) };
+                result = { status: task.sil_requisition_number && isStockError(error?.message) ? 'waiting_stock' : 'failed',
+                    reason: String(error?.message || 'Could not create the sale.').slice(0, 200) };
+                if (originalDate === task.work_date && results[key]?.ownApproval) result.ownApproval = results[key].ownApproval;
+            }
+            if (task.sil_requisition_number && result.saleId && !result.invoiceNumber) {
+                const billed = await PurchaseRequisitionModel.getByNumber(task.sil_requisition_number);
+                result.invoiceNumber = billed?.invoiced_invoice_number || null;
             }
             const before = results[key];
             results[key] = { ...result, at: before?.status === result.status ? before.at : new Date().toISOString() };
             changed = changed || JSON.stringify(before) !== JSON.stringify(results[key]);
         }
-        if (changed) await db.query('UPDATE document_assignments SET auto_sales = ? WHERE id = ?', [JSON.stringify(results), id]);
+        if (changed) await db.query('UPDATE document_assignments SET auto_sales = ? WHERE id = ? AND work_date = ?',
+            [JSON.stringify(results), id, task.work_date]);
     } finally {
         running.delete(id);
     }
@@ -379,10 +449,17 @@ export async function decideOwnApproval({ assigneeType, assigneeId, assignmentId
             results[invoiceNumber] = { ...results[invoiceNumber], status: 'rejected', reason: `Rejected by ${actor.name}${note ? `: ${note}` : ''}.`, at: new Date().toISOString() };
         } else {
             const detail = (parseJson(task.invoice_details) || []).find((d) => companyInvoiceNo(d.invoiceNo, task.company_name) === invoiceNumber);
-            if (!detail) throw fail(404, 'Invoice not found in the PDF.');
-            results[invoiceNumber] = { ...(await processInvoice(task, detail, actor, { note })), at: new Date().toISOString() };
+            if (!detail) throw fail(404, 'Invoice or requisition could not be found.');
+            try {
+                results[invoiceNumber] = { ...(await processInvoice(task, detail, actor, { note })), at: new Date().toISOString() };
+            } catch (error) {
+                if (!task.sil_requisition_number || !isStockError(error.message)) throw error;
+                results[invoiceNumber] = { ...results[invoiceNumber], status: 'waiting_stock', ownApproval: { note },
+                    reason: error.message, at: new Date().toISOString() };
+            }
         }
-        await db.query('UPDATE document_assignments SET auto_sales = ? WHERE id = ?', [JSON.stringify(results), id]);
+        await db.query('UPDATE document_assignments SET auto_sales = ? WHERE id = ? AND work_date = ?',
+            [JSON.stringify(results), id, task.work_date]);
         return results[invoiceNumber];
     } finally {
         running.delete(id);
@@ -396,14 +473,19 @@ export function startAutoAddSalesScheduler() {
     const tick = async () => {
         try {
             const [rows] = await db.query(
-                `SELECT id, auto_sales FROM document_assignments
-                 WHERE assignment_type = 'add_sales' AND status <> 'cancelled' AND invoice_details IS NOT NULL
-                   AND created_at >= NOW() - INTERVAL ${RETRY_DAYS} DAY`
+                `SELECT a.id, a.auto_sales,
+                         (a.allow_past_sale_date = 1 AND a.work_date <> DATE(pr.created_at)) AS needs_date_correction
+                 FROM document_assignments a
+                 LEFT JOIN purchase_requisitions pr ON pr.requisition_number = a.sil_requisition_number
+                 WHERE a.assignment_type = 'add_sales' AND a.status <> 'cancelled' AND a.invoice_details IS NOT NULL
+                   AND (a.sil_requisition_number IS NOT NULL OR a.created_at >= NOW() - INTERVAL ${RETRY_DAYS} DAY)`
             );
             for (const row of rows) {
                 const results = Object.values(parseJson(row.auto_sales) || {});
                 const open = !row.auto_sales || results.some((r) => !FINAL.has(r.status) && !r.final && r.status !== 'needs_own');
-                if (open) await autoCreateSales(row.id);
+                if (open || (Number(row.needs_date_correction) === 1 && results.some((r) => !FINAL.has(r.status)))) {
+                    await autoCreateSales(row.id);
+                }
             }
         } catch (error) {
             console.error('Auto Add Sales scheduler failed:', error);

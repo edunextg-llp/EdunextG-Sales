@@ -775,6 +775,40 @@ class StaffModel {
         return formatStickerNumber(rows[0].seq_value);
     }
 
+    static async getNextSilInvoiceNumber(connection, reservedNumbers = []) {
+        const [rows] = await connection.query(
+            `WITH sil_numbers AS (
+                 SELECT REGEXP_REPLACE(UPPER(invoice_number), '[^A-Z0-9]', '') AS invoice_number FROM staff_sales
+                 UNION ALL
+                 SELECT REGEXP_REPLACE(UPPER(invoice_number), '[^A-Z0-9]', '') AS invoice_number FROM dms_sales
+             )
+             SELECT CAST(COALESCE(MAX(CAST(REGEXP_REPLACE(invoice_number, '^SIL(AUTO)?', '') AS UNSIGNED)), 0) AS CHAR) AS last_number
+             FROM sil_numbers WHERE invoice_number REGEXP '^SIL(AUTO)?[0-9]{1,18}$'`
+        );
+        let nextNumber = BigInt(rows[0].last_number) + 1n;
+        const reservedKeys = new Set(reservedNumbers.map(normalizeInvoiceNumber));
+        for (;;) {
+            const suffix = String(nextNumber).padStart(6, '0');
+            const invoiceNumber = `SIL${suffix}`;
+            const reserved = [invoiceNumber, `SILAUTO${suffix}`];
+            if (reserved.some((value) => reservedKeys.has(normalizeInvoiceNumber(value)))) {
+                nextNumber += 1n;
+                continue;
+            }
+            const [used] = await connection.query(
+                `SELECT 1 FROM staff_sales
+                 WHERE REGEXP_REPLACE(UPPER(invoice_number), '[^A-Z0-9]', '') IN (?)
+                 UNION ALL
+                 SELECT 1 FROM dms_sales
+                 WHERE REGEXP_REPLACE(UPPER(invoice_number), '[^A-Z0-9]', '') IN (?)
+                 LIMIT 1`,
+                [reserved, reserved]
+            );
+            if (!used.length) return invoiceNumber;
+            nextNumber += 1n;
+        }
+    }
+
     static async saveSales(staffId, date, salesData, options = {}) {
         // salesData: [{ outletId, itemCount, invoiceNumber, price, lineItems? }] -> returns sticker print data
         const companyName = String(options.companyName || '').trim();
@@ -784,13 +818,26 @@ class StaffModel {
             await connection.beginTransaction();
             const stickers = [];
 
-            for (const item of salesData) {
+            for (const sale of salesData) {
+                const item = { ...sale };
+                let generatedSticker = null;
+                if (companyName.toUpperCase() === 'SIL' && item.requisitionNumber && !item.invoiceNumber) {
+                    const lines = Array.isArray(item.lineItems) ? item.lineItems.map(StaffModel.normalizeSaleLineItem) : [];
+                    if (!lines.length || lines.some((line) => !line.productErpId || line.productErpId === '__existing_sale__' || !(line.qty > 0))) {
+                        throw new Error('An automatic SIL invoice requires valid product quantities for stock deduction.');
+                    }
+                    // Hold the shared sticker sequence lock through the sale transaction.
+                    // Use the invoice series, rather than the sticker number, for the invoice.
+                    generatedSticker = await StaffModel.getNextStickerNumber(connection);
+                    item.invoiceNumber = await StaffModel.getNextSilInvoiceNumber(connection);
+                }
                 const [existing] = await connection.execute(
                     `SELECT id, sticker_number FROM staff_sales
                      WHERE staff_id = ? AND outlet_id = ? AND sale_date = ? AND invoice_number = ?`,
                     [staffId, item.outletId, date, item.invoiceNumber]
                 );
 
+                if (generatedSticker && existing.length) throw new Error('The generated SIL invoice number already exists.');
                 let saleId = existing[0]?.id ?? null;
                 let stickerNumber = existing[0]?.sticker_number ?? null;
 
@@ -817,7 +864,7 @@ class StaffModel {
                         ]
                     );
                 } else {
-                    stickerNumber = await StaffModel.getNextStickerNumber(connection);
+                    stickerNumber = generatedSticker || await StaffModel.getNextStickerNumber(connection);
                     const [insertResult] = await connection.execute(
                         `INSERT INTO staff_sales
                          (staff_id, outlet_id, sale_date, item_count, packed_item_count, invoice_number, price, sticker_number, payment_mode, delivery_boy_id, vehicle_no, paid_amount, balance_amount,
@@ -874,12 +921,14 @@ class StaffModel {
                          WHERE UPPER(requisition_number) = UPPER(?)
                            AND staff_id = ?
                            AND outlet_id = ?
-                           AND status = 'approved'`,
-                        [saleId, item.requisitionNumber, staffId, item.outletId]
+                           AND status = 'approved'${generatedSticker ? ' AND DATE(created_at) = ?' : ''}`,
+                        [saleId, item.requisitionNumber, staffId, item.outletId, ...(generatedSticker ? [date] : [])]
                     );
                     if (!requisitionResult.affectedRows) {
                         const error = new Error(
-                            `Requisition ${item.requisitionNumber} is not approved or has already been invoiced.`
+                            generatedSticker
+                                ? `Requisition ${item.requisitionNumber} must be approved, unbilled, and dated ${date}.`
+                                : `Requisition ${item.requisitionNumber} is not approved or has already been invoiced.`
                         );
                         error.code = 'REQUISITION_NOT_APPROVED';
                         throw error;
@@ -906,10 +955,13 @@ class StaffModel {
                     Array.isArray(sale.lineItems) ? sale.lineItems : []
                 );
                 if (detailedLineItems.length) {
+                    const stockSource = companyName.toUpperCase() === 'SIL' && stickers.length === 1
+                        ? `SIL sale ${stickers[0].invoiceNumber}` : undefined;
                     await PhysicalStockModel.deductStockForCompany(
                         connection,
                         companyName,
-                        detailedLineItems
+                        detailedLineItems,
+                        stockSource
                     );
                 }
             }
@@ -1136,6 +1188,9 @@ class StaffModel {
     }
 
     static async generateUniqueBillNumber(staffId, companyName, reserved = []) {
+        if (String(companyName || '').trim().toUpperCase() === 'SIL') {
+            return StaffModel.getNextSilInvoiceNumber(db, reserved);
+        }
         const prefix = getCompanyBillPrefix(companyName);
         const [rows] = await db.execute(
             'SELECT invoice_number FROM staff_sales WHERE staff_id = ?',
