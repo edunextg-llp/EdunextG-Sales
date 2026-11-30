@@ -118,6 +118,7 @@ export default function TodayReport() {
       const assigned = workbook.addWorksheet("Assigned Bills", { views: [{ state: "frozen", ySplit: 1 }] });
       const amountFormat = "#,##0.00";
       assigned.columns = [
+        { header: "Sr No", width: 8 },
         { header: "Date", width: 14 },
         { header: "Bill", width: 22 },
         { header: "Company", width: 26 },
@@ -129,25 +130,25 @@ export default function TodayReport() {
         ...[...modes.map(([, label]) => label), "Collected on date", "Balance due"]
           .map((header) => ({ header, width: 20, style: { numFmt: amountFormat } })),
       ];
-      assigned.addRows(bills.map((bill) => [
-        date, String(bill.invoice_number || bill.sticker_number || `#${bill.id}`),
+      assigned.addRows(bills.map((bill, index) => [
+        index + 1, date, String(bill.invoice_number || bill.sticker_number || `#${bill.id}`),
         bill.company_name || "", bill.outlet_name || "", assigneeLabel(bill), assigneeRole(bill),
         statuses[getStatus(bill)][0], paymentStatus(bill), ...modes.map(([key]) => Number(bill.collections[key]) || 0),
         Number(bill.collections.total) || 0, Number(bill.balance_amount) || 0,
       ]));
       bills.forEach((bill, index) => {
         const [, background, text] = statuses[getStatus(bill)];
-        const cell = assigned.getRow(index + 2).getCell(7);
+        const cell = assigned.getRow(index + 2).getCell(8);
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${background.slice(1)}` } };
         cell.font = { bold: true, color: { argb: `FF${text.slice(1)}` } };
         if (isCredit(bill)) {
-          const paymentCell = assigned.getRow(index + 2).getCell(8);
+          const paymentCell = assigned.getRow(index + 2).getCell(9);
           paymentCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDE68A" } };
           paymentCell.font = { bold: true, color: { argb: "FF78350F" } };
         }
       });
       assigned.getRow(1).font = { bold: true };
-      assigned.autoFilter = `A1:M${assigned.rowCount}`;
+      assigned.autoFilter = `A1:N${assigned.rowCount}`;
 
       const summary = workbook.addWorksheet("Daily Collections");
       summary.columns = [
@@ -247,17 +248,18 @@ export default function TodayReport() {
                 <div className="overflow-x-auto">
                   <table className="table table-sm">
                     <thead><tr>
-                      <th scope="col">Bill</th><th scope="col">Company</th><th scope="col">Outlet</th><th scope="col">Assigned to</th>
+                      <th scope="col" className="w-12 text-center">Sr No</th><th scope="col">Bill</th><th scope="col">Company</th><th scope="col">Outlet</th><th scope="col">Assigned to</th>
                       <th scope="col">Delivery status</th><th scope="col">Payment status</th>
                       <th scope="col" className="text-right">Collected on date</th>
                       <th scope="col" className="text-right">Balance due</th>
                     </tr></thead>
                     <tbody>
-                      {bills.map((bill) => {
+                      {bills.map((bill, index) => {
                         const [statusLabel, statusColor, statusText] = statuses[getStatus(bill)];
                         const payment = paymentStatus(bill);
                         return (
                         <tr key={bill.id} style={{ backgroundColor: `${statusColor}22` }}>
+                          <td className="text-center tabular-nums">{index + 1}</td>
                           <th scope="row" className="whitespace-nowrap font-semibold">
                             {bill.invoice_number || bill.sticker_number || `#${bill.id}`}
                           </th>
