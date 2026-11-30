@@ -11,6 +11,7 @@ import LocationAssignments from "./layouts/location-assignments/index.js";
 import AddCompany from "layouts/add-company";
 import AddCounter from "layouts/add-counter";
 import AddSales from "layouts/add-sales";
+import UploadInvoice from "layouts/upload-invoice";
 import PurchaseRequisition from "layouts/purchase-requisition";
 import BelowTargetApprovals from "layouts/below-target-approvals";
 import OverdueRequests from "layouts/overdue-requests";
@@ -468,6 +469,16 @@ const routes = [
         component: <AddSales />,
         allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
         requiredPermission: "add_sales",
+      },
+      {
+        type: "collapse",
+        name: "Upload Invoice",
+        key: "upload-invoice",
+        icon: <Icon fontSize="small">upload_file</Icon>,
+        route: "/upload-invoice",
+        component: <UploadInvoice />,
+        allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
+        requiredPermission: "upload_invoice",
       },
       {
         type: "collapse",

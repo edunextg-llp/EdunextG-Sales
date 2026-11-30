@@ -35,6 +35,7 @@ const PERMISSIONS = [
   ["location_assignments", "Add Location", "Add and update day-wise locations for staff."],
   ["add_outlet", "Add Outlet", "Create, edit, import, export, or delete customer outlets."],
   ["add_sales", "Add Sales", "Create and manage sales invoices for outlets or customers."],
+  ["upload_invoice", "Upload Invoice", "Upload invoice PDFs so the bills are added to sales automatically, without the full Add Sales page. Previous-day invoices are not allowed."],
   ["invoice_lookup", "Invoice Lookup", "Search invoices and view complete invoice details."],
   ["packaging", "Packaging", "View orders awaiting packaging and update packaging status."],
   ["delivery", "Delivery", "View packaged orders, assign delivery staff, and update delivery status."],
@@ -138,7 +139,7 @@ const PERMISSION_FOLDERS = [
   // Folders are listed in sidebar menu order; children follow their submenu order.
   { key: "staff_management", label: "Staff Management", icon: "badge", description: "Create staff, locations and outlets.", children: ["create_staff", "location_assignments", "add_outlet"] },
   { key: "approvals", label: "Approvals", icon: "verified", description: "Below Target, Overdue and Other Day Bit approvals.", children: ["requisition_target_approval", "overdue_approval", "other_day_approval"] },
-  { key: "delivery_manager", label: "Delivery Manager", icon: "local_shipping", description: "Add sales, packaging, delivery, report, delivered orders and material reports.", children: ["add_sales", "packaging", "delivery", "delivery_report", "delivered", "material_report_review"] },
+  { key: "delivery_manager", label: "Delivery Manager", icon: "local_shipping", description: "Add sales, packaging, delivery, report, delivered orders and material reports.", children: ["add_sales", "upload_invoice", "packaging", "delivery", "delivery_report", "delivered", "material_report_review"] },
   { key: "chalan", label: "Chalan", icon: "receipt_long", description: "The full Chalan workflow.", children: ["chalan_add_sales", "chalan_packaging", "chalan_delivery", "chalan_delivered", "chalan_return"] },
   { key: "payment", label: "Payment", icon: "account_balance_wallet", description: "Update payment, D.B. collection, credit and bank deposit.", children: ["update_payment", "db_collection", "credits", "bank_deposit"] },
 ];

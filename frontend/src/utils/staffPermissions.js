@@ -61,6 +61,7 @@ export const STAFF_PERMISSION_GROUPS = [
       ["overdue_7_days", "7 Days Overdue (with Add Sales)"],
       ["overdue_own_permission", "Own Permission, 14+ Days Overdue (with Add Sales)"],
       ["other_day_own_permission", "Own Permission, Other-Day Bit (with Add Sales)"],
+      ["upload_invoice", "Upload Invoice"],
       ["packaging", "Packaging"],
       ["delivery", "Delivery"],
       ["delivery_report", "Delivery Report"],

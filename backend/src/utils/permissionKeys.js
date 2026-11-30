@@ -29,6 +29,9 @@ export const PERMISSION_KEYS = [
     'create_sales',
     // DMS > Orders > Distributor Orders: approve or reject Distributor Portal orders (was admin only).
     'distributor_orders',
+    // Delivery Manager > Upload Invoice: upload invoice PDFs so the sales are added automatically
+    // (Auto Add Sales), without the full Add Sales page. Previous-day invoices stay admin only.
+    'upload_invoice',
 ];
 
 // Extra options that only make sense together with a page permission.
@@ -74,6 +77,7 @@ export const NEW_PERMISSION_COLUMNS = [
     ['distributor_orders', null],
     ['add_distributor', null],
     ['product_cancellation', null],
+    ['upload_invoice', null],
 ];
 
 export const permissionColumnsSql = (alias = 'p') =>

@@ -30,7 +30,7 @@ const ProtectedRoute = ({ children, allowedRoles, requiredPermission }) => {
   if (
     requiredPermission
     && !["admin", "staff"].includes(user?.role)
-    && !user.permissions.includes(requiredPermission)
+    && ![].concat(requiredPermission).some((key) => user.permissions.includes(key))
   ) {
     const firstAllowedRoute = user.permissions.includes("dashboard")
       ? "/dashboard"
@@ -60,6 +60,8 @@ const ProtectedRoute = ({ children, allowedRoles, requiredPermission }) => {
                   ? "/add-outlet"
                   : user.permissions.includes("add_sales")
                     ? "/add-sales"
+                  : user.permissions.includes("upload_invoice")
+                    ? "/upload-invoice"
                     : extraLandingRoute(user.permissions);
     return <Navigate to={firstAllowedRoute} replace />;
   }
