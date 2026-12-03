@@ -149,7 +149,7 @@ class PaymentModel {
 
         await connection.execute(
             `UPDATE staff_sales
-             SET paid_amount = ?, balance_amount = ?, payment_mode = ?
+             SET paid_amount = ?, balance_amount = CASE WHEN packaging_status = 'cancelled' THEN 0 ELSE ? END, payment_mode = ?
              WHERE id = ?`,
             [paidAmount, balanceAmount, paymentMode, saleId]
         );
@@ -158,7 +158,7 @@ class PaymentModel {
     static async getSaleSummary(saleId) {
         const [rows] = await db.execute(
             `SELECT id, CONCAT('BP', id) AS bp_sale_id,
-                    price, paid_amount, balance_amount, invoice_number
+                    price, paid_amount, balance_amount, invoice_number, packaging_status
              FROM staff_sales WHERE id = ?`,
             [saleId]
         );
@@ -168,7 +168,9 @@ class PaymentModel {
 
         const sale = rows[0];
         const price = parseFloat(sale.price) || 0;
-        const totalCancelled = await OrderCancellationModel.getTotalCancelledAmount(db, saleId);
+        const totalCancelled = sale.packaging_status === 'cancelled'
+            ? price
+            : await OrderCancellationModel.getTotalCancelledAmount(db, saleId);
         const effectivePrice = Math.max(0, Math.round((price - totalCancelled) * 100) / 100);
 
         let payments = [];

@@ -4,6 +4,7 @@ import { normalizeAreaName, normalizeHolidayDays } from '../migrations/migrateAr
 import { formatStickerNumber } from '../utils/stickerNumber.js';
 import { getCompanyBillPrefix, normalizeInvoiceNumber } from '../utils/invoiceNumber.js';
 import PhysicalStockModel from './physicalStockModel.js';
+import PaymentModel from './paymentModel.js';
 
 export const OVERDUE_CANCEL_REASON = 'Cancelled due to overdue';
 import { actorNameSql, actorParams } from '../utils/requestContext.js';
@@ -1775,6 +1776,7 @@ class StaffModel {
                  WHERE id = ?`,
                 [status, saleId]
             );
+            await PaymentModel.recalculateSaleTotals(connection, saleId);
             await connection.execute(
                 `INSERT INTO staff_sale_status_history (sale_id, status, changed_at, changed_by_type, changed_by_id, remarks)
                  VALUES (?, ?, NOW(), ?, ?, ?)`,
@@ -1837,6 +1839,7 @@ class StaffModel {
                 await connection.execute(
                     `UPDATE staff_sales
                      SET packaging_status = 'cancelled',
+                         balance_amount = 0,
                          in_suspense = 0,
                          suspense_at = NULL,
                          cancellation_reason = ?,

@@ -539,6 +539,7 @@ class DeliveryBoyModel {
                 await connection.execute(
                     `UPDATE staff_sales
                      SET packaging_status = 'cancelled',
+                         balance_amount = 0,
                          cancellation_reason = ?,
                          vehicle_no = NULL,
                          packed_item_count = ?,

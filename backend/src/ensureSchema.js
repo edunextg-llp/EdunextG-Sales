@@ -2406,6 +2406,12 @@ export async function ensureSchema() {
         `);
 
         await connection.query(`
+            UPDATE staff_sales
+            SET balance_amount = 0
+            WHERE packaging_status = 'cancelled' AND balance_amount <> 0
+        `);
+
+        await connection.query(`
             CREATE TABLE IF NOT EXISTS staff_sale_items (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 sale_id INT NOT NULL,
