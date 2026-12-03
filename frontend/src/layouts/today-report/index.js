@@ -10,6 +10,15 @@ const today = () => new Intl.DateTimeFormat("en-CA", {
 }).format(new Date());
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const money = (value) => currency.format(Number(value) || 0);
+const statusDateTime = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC",
+});
+function formatStatusTime(value) {
+  if (!value) return "Time unrecorded";
+  // The API sends a database wall-clock timestamp without a time zone.
+  const timestamp = new Date(`${value.replace(" ", "T")}Z`);
+  return Number.isNaN(timestamp.getTime()) ? "Time unrecorded" : statusDateTime.format(timestamp);
+}
 const modes = [["cash", "Cash"], ["cheque", "Cheque"], ["upi", "UPI"]];
 const collectionFields = [["total", "Total collected"], ...modes];
 const assigneeKey = (bill) => bill.delivery_staff_id
@@ -127,7 +136,7 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
             <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
               <tr>
                 <th scope="col" className="w-12 whitespace-nowrap text-center">Sr No</th>
-                <th scope="col">Outlet / Invoice</th><th scope="col">Status</th><th scope="col">Collected by</th>
+                <th scope="col">Outlet / Invoice</th><th scope="col">Status / Updated</th><th scope="col">Collected by</th>
                 {showPendingBreakdown && <th scope="col" className="text-right">Invoice total</th>}
                 {showPendingBreakdown && <th scope="col" className="text-right">Collected</th>}
                 {showCancelled && <th scope="col" className="text-right">Cancelled</th>}
@@ -144,7 +153,10 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
                       <span className="block font-semibold">{bill.outlet_name || "—"}</span>
                       <span className="whitespace-nowrap text-xs text-slate-600">{bill.invoice_number || bill.sticker_number || `#${bill.id}`}</span>
                     </td>
-                    <td><span className="inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ backgroundColor: background, color: foreground }}>{status}</span></td>
+                    <td>
+                      <span className="inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ backgroundColor: background, color: foreground }}>{status}</span>
+                      <span className="mt-1 block whitespace-nowrap text-xs text-slate-500">{formatStatusTime(bill.status_updated_at)}</span>
+                    </td>
                     <td className="min-w-36">
                       {bill.collector_names || (collected > 0 ? "Unrecorded" : "—")}
                       {bill.delivery_boy_name && <span className="block text-xs text-slate-500">Assigned to {bill.delivery_boy_name}</span>}

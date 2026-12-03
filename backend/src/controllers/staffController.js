@@ -3680,6 +3680,7 @@ export const getTodayReport = async (req, res) => {
                 packaging_status: sale.packaging_status,
                 was_dispatched: sale.was_dispatched,
                 collector_names: sale.collector_names,
+                status_updated_at: sale.status_updated_at,
                 price: sale.price,
                 cancelled_amount: sale.cancelled_amount,
                 in_suspense: sale.in_suspense,
