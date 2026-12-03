@@ -51,6 +51,7 @@ import PhysicalStock from "layouts/physical-stock";
 import InvoiceReport from "layouts/invoice-report";
 import BillReport from "layouts/bill-report";
 import TodayReport from "layouts/today-report";
+import OutBillReport from "layouts/out-bill-report";
 // import ExpiredStock from "layouts/expired-stock";
 // @mui icons
 import Icon from "@mui/material/Icon";
@@ -103,6 +104,16 @@ const routes = [
         icon: <Icon fontSize="small">today</Icon>,
         route: "/today-report",
         component: <TodayReport />,
+        allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
+        requiredPermission: "dashboard",
+      },
+      {
+        type: "collapse",
+        name: "Out Bill Report",
+        key: "out-bill-report",
+        icon: <Icon fontSize="small">assignment_return</Icon>,
+        route: "/out-bill-report",
+        component: <OutBillReport />,
         allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
         requiredPermission: "dashboard",
       },

@@ -2578,6 +2578,7 @@ export async function ensureSchema() {
             `ALTER TABLE taken_bills ADD COLUMN returned_at DATETIME NULL`,
             'returned_at on taken_bills'
         );
+        await tryQuery(connection, `ALTER TABLE taken_bills ADD COLUMN taken_source ENUM('app', 'system') NULL`, 'source on taken_bills');
         // Staff app requests to take or return an Out Bill, waiting for office approval.
         await connection.query(`
             CREATE TABLE IF NOT EXISTS taken_bill_requests (

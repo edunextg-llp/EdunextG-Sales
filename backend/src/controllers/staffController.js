@@ -4961,7 +4961,7 @@ export const returnTakenBills = async (req, res) => {
     }
 };
 
-export const getTakenBillsReport = async (req, res) => {
+async function sendTakenBillsReport(req, res, options) {
     try {
         const { startDate, endDate, staffId } = req.query;
 
@@ -4977,13 +4977,26 @@ export const getTakenBillsReport = async (req, res) => {
             }
         }
 
-        const report = await StaffModel.getTakenBillsReport(startDate, endDate, parsedStaffId);
-        res.status(200).json(report);
+        const report = await StaffModel.getTakenBillsReport(startDate, endDate, parsedStaffId, options);
+        res.status(200).json(options?.includeReturned ? report.map((bill) => ({
+            id: bill.id,
+            invoice_number: bill.invoice_number || bill.sticker_number,
+            company_name: bill.company_name,
+            outlet_name: bill.outlet_name,
+            staff_name: bill.staff_name,
+            credit_amount: bill.credit_amount,
+            taken_date: bill.taken_date,
+            taken_source: bill.taken_source,
+            returned_at: bill.returned_at,
+        })) : report);
     } catch (error) {
         console.error('Error fetching taken bills report:', error);
         res.status(500).json({ error: 'Internal server error' });
     }
-};
+}
+
+export const getTakenBillsReport = (req, res) => sendTakenBillsReport(req, res);
+export const getOutBillReport = (req, res) => sendTakenBillsReport(req, res, { includeReturned: true });
 
 const MAX_COMPANY_EMAILS = 20;
 

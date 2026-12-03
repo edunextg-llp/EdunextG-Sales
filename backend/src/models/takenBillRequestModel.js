@@ -287,8 +287,8 @@ class TakenBillRequestModel {
                 if (openCredits.length === 0) throw fail('NO_OPEN_CREDIT');
                 if (openCredits.some((credit) => credit.taken_bill_id)) throw fail('ALREADY_TAKEN');
                 await connection.query(
-                    'INSERT INTO taken_bills (payment_id, staff_id, taken_date, collector_type, delivery_boy_id) VALUES ?',
-                    [openCredits.map((credit) => [credit.payment_id, request.staff_id, new Date(), 'company_staff', null])]
+                    'INSERT INTO taken_bills (payment_id, staff_id, taken_date, collector_type, delivery_boy_id, taken_source) VALUES ?',
+                    [openCredits.map((credit) => [credit.payment_id, request.staff_id, new Date(), 'company_staff', null, 'app'])]
                 );
             }
             if (approve && request.request_type === 'return') {

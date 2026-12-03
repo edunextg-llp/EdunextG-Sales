@@ -2176,9 +2176,10 @@ class StaffModel {
             takenDate,
             collectorType,
             collectorType === 'bawarchee_staff' ? deliveryBoyId : null,
+            'system',
         ]);
         await db.query(
-            'INSERT INTO taken_bills (payment_id, staff_id, taken_date, collector_type, delivery_boy_id) VALUES ?',
+            'INSERT INTO taken_bills (payment_id, staff_id, taken_date, collector_type, delivery_boy_id, taken_source) VALUES ?',
             [values]
         );
         // The office assigned the bill directly, so a staff app request for it no longer applies.
@@ -2224,9 +2225,10 @@ class StaffModel {
         return result.affectedRows;
     }
 
-    static async getTakenBillsReport(startDate, endDate, staffId = null) {
+    static async getTakenBillsReport(startDate, endDate, staffId = null, { includeReturned = false } = {}) {
         let query = `
             SELECT tb.id, tb.payment_id, DATE_FORMAT(tb.taken_date, '%Y-%m-%d') AS taken_date,
+                   ${includeReturned ? "DATE_FORMAT(tb.returned_at, '%Y-%m-%d %H:%i:%s') AS returned_at, tb.taken_source," : ''}
                    tb.collector_type,
                    sp.amount AS credit_amount,
                    GREATEST(0, sp.amount - COALESCE(credit_paid.paid_amount, 0)) AS balance_amount,
@@ -2262,7 +2264,7 @@ class StaffModel {
                 GROUP BY parent_credit_payment_id
             ) credit_paid ON credit_paid.parent_credit_payment_id = sp.id
             WHERE tb.taken_date BETWEEN ? AND ?
-              AND tb.returned_at IS NULL
+              ${includeReturned ? '' : 'AND tb.returned_at IS NULL'}
         `;
         const params = [startDate, endDate];
         if (staffId) {

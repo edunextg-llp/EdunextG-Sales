@@ -148,6 +148,8 @@ export const enforceManagedUserApiScope = (req, res, next) => {
     } else if (/^\/areas\/(?:staff|company)\/\d+$/.test(path)) {
         // Dashboard users need the Assign dialog's queues, assignee options and area lists.
         allowed = isGet && permissions.has('dashboard');
+    } else if (path === '/reports/out-bills') {
+        allowed = isGet && permissions.has('dashboard');
     } else if (path === '/reports' || path === '/reports/payments' || path === '/reports/payments/export' || path === '/purchase-reports' || path === '/' || path === '/search') {
         allowed = (method === 'GET' && (
             permissions.has('dashboard')

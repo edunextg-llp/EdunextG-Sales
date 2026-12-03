@@ -248,6 +248,7 @@ router.get('/reports/outlets', staffController.getOutletAnalysis);
 router.get('/reports/company-insights', getCompanyInsights);
 router.get('/reports/payments', staffController.getPaymentDetailsReport);
 router.get('/reports/today', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getTodayReport);
+router.get('/reports/out-bills', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getOutBillReport);
 router.get('/reports/payments/export', staffController.downloadPaymentDetailsExcel);
 router.get('/outlets-export', staffController.downloadOutletsExcel);
 router.get('/outlets-template', staffController.downloadOutletUploadTemplate);
