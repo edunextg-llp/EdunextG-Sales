@@ -3667,7 +3667,7 @@ export const getTodayReport = async (req, res) => {
         const rupees = ({ cash, cheque, upi }) => ({
             cash: cash / 100, cheque: cheque / 100, upi: upi / 100, total: (cash + cheque + upi) / 100,
         });
-        const bills = sales.filter((sale) => sale.delivery_staff_id || sale.delivery_boy_id)
+        const bills = sales.filter((sale) => sale.delivery_staff_id || sale.delivery_boy_id || sale.was_dispatched)
             .map((sale) => ({
                 id: sale.id,
                 invoice_number: sale.invoice_number,
@@ -3678,6 +3678,10 @@ export const getTodayReport = async (req, res) => {
                 delivery_boy_id: sale.delivery_boy_id,
                 delivery_boy_name: sale.delivery_boy_name,
                 packaging_status: sale.packaging_status,
+                was_dispatched: sale.was_dispatched,
+                collector_names: sale.collector_names,
+                price: sale.price,
+                cancelled_amount: sale.cancelled_amount,
                 in_suspense: sale.in_suspense,
                 payment_mode: sale.payment_mode,
                 credit_count: sale.credit_count,

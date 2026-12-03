@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "context/AuthContext";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
@@ -13,9 +13,51 @@ const money = (value) => currency.format(Number(value) || 0);
 const modes = [["cash", "Cash"], ["cheque", "Cheque"], ["upi", "UPI"]];
 const collectionFields = [["total", "Total collected"], ...modes];
 const assigneeKey = (bill) => bill.delivery_staff_id
-  ? `staff-${bill.delivery_staff_id}` : `delivery-${bill.delivery_boy_id}`;
+  ? `staff-${bill.delivery_staff_id}` : bill.delivery_boy_id ? `delivery-${bill.delivery_boy_id}` : "unknown";
 const assigneeRole = (bill) => bill.delivery_staff_id ? "Marketing staff" : "Delivery boy";
-const assigneeLabel = (bill) => bill.delivery_boy_name || `${assigneeRole(bill)} #${bill.delivery_staff_id || bill.delivery_boy_id}`;
+const assigneeLabel = (bill) => assigneeKey(bill) === "unknown"
+  ? "Assignee unavailable" : bill.delivery_boy_name || `${assigneeRole(bill)} #${bill.delivery_staff_id || bill.delivery_boy_id}`;
+
+const dispatchFields = [
+  ["dispatched", "Out for delivery total"], ["collected", "Collected against these bills"],
+  ["credit", "Outstanding credit"], ["cancelled", "Cancelled"], ["returned", "Returned"],
+  ["partial", "Partial payment · balance due"], ["pending", "Pending delivery or payment"],
+];
+const dispatchColors = {
+  dispatched: "border-indigo-300 bg-indigo-100 text-indigo-950",
+  collected: "border-emerald-300 bg-emerald-50 text-emerald-950",
+  credit: "border-amber-300 bg-amber-50 text-amber-950",
+  cancelled: "border-rose-300 bg-rose-50 text-rose-950",
+  returned: "border-orange-300 bg-orange-50 text-orange-950",
+  partial: "border-violet-300 bg-violet-50 text-violet-950",
+  pending: "border-sky-300 bg-sky-50 text-sky-950",
+};
+const toPaise = (amount) => Math.max(0, Math.round((Number(amount) || 0) * 100));
+
+function reconcileDispatch(bills) {
+  const totals = Object.fromEntries(dispatchFields.map(([key]) => [key, 0]));
+  const details = Object.fromEntries(dispatchFields.map(([key]) => [key, []]));
+  for (const bill of bills) {
+    const status = bill.packaging_status;
+    if (!Number(bill.was_dispatched) && !["out_for_delivery", "delivered", "returned"].includes(status)) continue;
+
+    const price = toPaise(bill.price);
+    const collected = Math.min(price, toPaise(bill.paid_amount));
+    const unpaid = price - collected;
+    const cancelled = status === "cancelled" ? unpaid : Math.min(unpaid, toPaise(bill.cancelled_amount));
+    const remaining = unpaid - cancelled;
+    let remainingType = "pending";
+    if (status === "returned") remainingType = "returned";
+    else if (status === "delivered" && isCredit(bill)) remainingType = "credit";
+    else if (collected > 0) remainingType = "partial";
+
+    for (const [key, amount] of [["dispatched", price], ["cancelled", cancelled], ["collected", collected], [remainingType, remaining]]) {
+      totals[key] += amount;
+      if (amount > 0) details[key].push({ bill, amount, price, collected, cancelled });
+    }
+  }
+  return { totals, details };
+}
 
 const isPaid = (bill) => Number(bill.balance_amount) <= 0 && Number(bill.paid_amount) > 0;
 const isCredit = (bill) => !isPaid(bill) && (Number(bill.credit_count) > 0 || bill.payment_mode === "credit");
@@ -58,6 +100,72 @@ const paymentBadge = {
   Unpaid: "bg-slate-100 text-slate-700",
 };
 
+function DispatchDetails({ title, color, entries, total, showPendingBreakdown, onClose }) {
+  const dialog = useRef(null);
+  const showCancelled = showPendingBreakdown && entries.some((entry) => entry.cancelled > 0);
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+
+  return (
+    <dialog ref={dialog} onClose={onClose} aria-labelledby="dispatch-details-title"
+      className={`fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/60 ${showPendingBreakdown ? "max-w-5xl" : "max-w-3xl"}`}>
+      <header className="flex items-center justify-between gap-3 px-4 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 id="dispatch-details-title" className="m-0 text-lg font-bold sm:text-xl">{title}</h2>
+          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${color}`}>
+            {entries.length} {entries.length === 1 ? "invoice" : "invoices"}
+          </span>
+        </div>
+        <form method="dialog" className="m-0 shrink-0">
+          <button className="grid size-9 cursor-pointer place-items-center rounded-lg border border-slate-200 bg-white text-xl leading-none text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600" type="submit" aria-label="Close">×</button>
+        </form>
+      </header>
+      {entries.length ? (
+        <div className="max-h-[58dvh] overflow-auto border-y border-slate-200">
+          <table className="table table-sm w-full text-sm">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
+              <tr>
+                <th scope="col">Outlet / Invoice</th><th scope="col">Status</th><th scope="col">Collected by</th>
+                {showPendingBreakdown && <th scope="col" className="text-right">Invoice total</th>}
+                {showPendingBreakdown && <th scope="col" className="text-right">Collected</th>}
+                {showCancelled && <th scope="col" className="text-right">Cancelled</th>}
+                <th scope="col" className="text-right">{showPendingBreakdown ? "Pending balance" : "Amount"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map(({ bill, amount, price, collected, cancelled }) => {
+                const [status, background, foreground] = statuses[getStatus(bill)];
+                return (
+                  <tr key={bill.id} className="hover:bg-slate-50">
+                    <td className="min-w-40 py-3">
+                      <span className="block font-semibold">{bill.outlet_name || "—"}</span>
+                      <span className="whitespace-nowrap text-xs text-slate-600">{bill.invoice_number || bill.sticker_number || `#${bill.id}`}</span>
+                    </td>
+                    <td><span className="inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ backgroundColor: background, color: foreground }}>{status}</span></td>
+                    <td className="min-w-36">
+                      {bill.collector_names || (collected > 0 ? "Unrecorded" : "—")}
+                      {bill.delivery_boy_name && <span className="block text-xs text-slate-500">Assigned to {bill.delivery_boy_name}</span>}
+                    </td>
+                    {showPendingBreakdown && <td className="whitespace-nowrap text-right tabular-nums">{money(price / 100)}</td>}
+                    {showPendingBreakdown && <td className="whitespace-nowrap text-right tabular-nums">{money(collected / 100)}</td>}
+                    {showCancelled && <td className="whitespace-nowrap text-right tabular-nums">{money(cancelled / 100)}</td>}
+                    <td className="whitespace-nowrap text-right font-semibold tabular-nums">{money(amount / 100)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="m-0 px-4 py-5 text-sm text-slate-600">No invoices for this total.</p>}
+      <footer className="flex items-center justify-between gap-3 bg-slate-50 px-4 py-3 sm:px-6">
+        <span className="text-sm font-semibold text-slate-600">{showPendingBreakdown ? "Total pending" : "Total amount"}</span>
+        <strong className="text-lg tabular-nums text-slate-900">{money(total / 100)}</strong>
+      </footer>
+    </dialog>
+  );
+}
+
 export default function TodayReport() {
   const { token } = useAuth();
   const [date, setDate] = useState(today);
@@ -67,12 +175,14 @@ export default function TodayReport() {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [dispatchDetail, setDispatchDetail] = useState(null);
 
   useEffect(() => {
     const request = new AbortController();
     setReport(null);
     setError("");
     setExportError("");
+    setDispatchDetail(null);
     if (!date || !token) return undefined;
     fetch(`${API}/staff/reports/today?${new URLSearchParams({ date })}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -93,12 +203,13 @@ export default function TodayReport() {
   const staff = useMemo(() => {
     const names = new Map();
     for (const bill of report?.bills || []) {
-      names.set(assigneeKey(bill), `${assigneeLabel(bill)} · ${assigneeRole(bill)}`);
+      names.set(assigneeKey(bill), assigneeKey(bill) === "unknown" ? assigneeLabel(bill) : `${assigneeLabel(bill)} · ${assigneeRole(bill)}`);
     }
     return [...names].sort((left, right) => left[1].localeCompare(right[1]));
   }, [report]);
   const [statusFilter, setStatusFilter] = useState("all");
   const assigneeBills = (report?.bills || []).filter((bill) => !assignee || assigneeKey(bill) === assignee);
+  const { totals: dispatchTotals, details: dispatchDetails } = reconcileDispatch(assigneeBills);
   const statusCounts = statuses.map(() => 0);
   let creditCount = 0;
   assigneeBills.forEach((bill) => {
@@ -159,6 +270,13 @@ export default function TodayReport() {
       summary.getRow(1).font = { bold: true };
       summary.addRow([]);
       summary.addRow(["Includes all collections recorded on the selected date."]);
+      const dispatch = workbook.addWorksheet("Dispatch Reconciliation");
+      dispatch.columns = [
+        { header: "Report date", width: 14 }, { header: "Amount type", width: 34 },
+        { header: "Amount (INR)", width: 18, style: { numFmt: amountFormat } },
+      ];
+      dispatch.addRows(dispatchFields.map(([key, label]) => [date, label, dispatchTotals[key] / 100]));
+      dispatch.getRow(1).font = { bold: true };
       await downloadWorkbook(workbook, `Today_Report_${date}`);
     } catch {
       setExportError("Unable to download Today Report. Please try again.");
@@ -206,6 +324,28 @@ export default function TodayReport() {
         {date && !report && !error && <p role="status" className="text-sm text-slate-500">Loading Today Report…</p>}
         {report && (
           <>
+            <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="dispatch-heading">
+              <h2 id="dispatch-heading" className="m-0 text-lg font-bold">Dispatch reconciliation</h2>
+              <p className="mb-3 mt-1 text-xs text-slate-500">Invoice value sent out for the selected delivery date, reconciled against the latest outcomes and payments.</p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-7">
+                {dispatchFields.map(([key, label]) => (
+                  <button key={key} type="button" aria-haspopup="dialog"
+                    className={`group flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border p-3 text-left transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${dispatchColors[key]} ${key === "dispatched" ? "col-span-2 sm:col-span-1" : ""}`}
+                    onClick={() => setDispatchDetail({ key, title: label })}>
+                    <span className="text-sm font-medium leading-tight">{label}</span>
+                    <span className="flex w-full flex-wrap items-center justify-between gap-1">
+                      <strong className="text-base tabular-nums">{money(dispatchTotals[key] / 100)}</strong>
+                      <span aria-hidden="true" className="text-sm opacity-70 group-hover:opacity-100">↗</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {dispatchDetail && (
+                <DispatchDetails title={dispatchDetail.title} color={dispatchColors[dispatchDetail.key]} entries={dispatchDetails[dispatchDetail.key]}
+                  total={dispatchTotals[dispatchDetail.key]} showPendingBreakdown={["pending", "partial"].includes(dispatchDetail.key)}
+                  onClose={() => setDispatchDetail(null)} />
+              )}
+            </section>
             <section className="mb-5" aria-labelledby="collection-heading">
               <h2 id="collection-heading" className="m-0 text-lg font-bold">Collections</h2>
               <p className="mb-3 mt-1 text-xs text-slate-500">All payments recorded on the selected date, including payments on earlier bills.</p>

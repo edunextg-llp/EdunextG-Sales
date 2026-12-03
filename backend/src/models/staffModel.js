@@ -1014,6 +1014,7 @@ class StaffModel {
                     ss.invoice_number,
                     ss.sticker_number, ss.packaging_status, ss.delivery_boy_id, ss.delivery_staff_id, ss.packed_by_id, ss.vehicle_no,
                     ss.in_suspense, DATE_FORMAT(ss.suspense_at, '%Y-%m-%d %H:%i:%s') AS suspense_at, ss.suspense_reason,
+                    ${scope === 'assignments' ? 'ssh.dispatched_at IS NOT NULL AS was_dispatched, sp.collector_names,' : ''}
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     DATE_FORMAT(ssh.status_updated_at, '%Y-%m-%d %H:%i:%s') AS status_updated_at,
                     DATE_FORMAT(ssh.packing_date, '%Y-%m-%d') AS packing_date,
@@ -1055,15 +1056,20 @@ class StaffModel {
                  GROUP BY sc_map.staff_id
              ) staff_company ON staff_company.staff_id = s.id
              LEFT JOIN (
-                 SELECT sale_id,
+                 SELECT sale_payments.sale_id,
                         COUNT(*) AS payment_count,
+                        ${scope === 'assignments' ? `GROUP_CONCAT(DISTINCT CASE
+                            WHEN payment_mode IN ('cash', 'upi', 'cheque') AND amount > 0
+                            THEN COALESCE(NULLIF(TRIM(collector.name), ''), NULLIF(TRIM(collector_name), ''))
+                        END SEPARATOR ', ') AS collector_names,` : ''}
                         SUM(payment_mode = 'credit') AS credit_count,
                         SUM(CASE
                             WHEN payment_mode IN ('cash', 'upi', 'cheque') THEN amount
                             ELSE 0
                         END) AS paid_amount
                  FROM sale_payments
-                 GROUP BY sale_id
+                 ${scope === 'assignments' ? 'LEFT JOIN staff collector ON collector.id = sale_payments.collector_staff_id' : ''}
+                 GROUP BY sale_payments.sale_id
              ) sp ON sp.sale_id = ss.id
              LEFT JOIN (
                  SELECT sale_id, SUM(amount) AS total_amount
@@ -1073,6 +1079,7 @@ class StaffModel {
              LEFT JOIN (
                  SELECT sale_id,
                         MAX(changed_at) AS status_updated_at,
+                        MAX(CASE WHEN status = 'out_for_delivery' THEN changed_at END) AS dispatched_at,
                         MIN(CASE WHEN status = 'packing_done' THEN changed_at END) AS packing_date
                  FROM staff_sale_status_history
                  GROUP BY sale_id
@@ -1082,8 +1089,11 @@ class StaffModel {
         const conditions = [];
 
         if (date) {
-            conditions.push(scope === 'assignments' ? 'ss.delivery_date = ?' : 'ss.sale_date = ?');
+            conditions.push(scope === 'assignments'
+                ? `(ss.delivery_date = ? OR (ss.delivery_date IS NULL AND DATE(ssh.dispatched_at) = ?))`
+                : 'ss.sale_date = ?');
             params.push(date);
+            if (scope === 'assignments') params.push(date);
         }
 
         // Delivery report: one company (or one invoice), optional date range
