@@ -109,7 +109,7 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
 
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="dispatch-details-title"
-      className={`fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/60 ${showPendingBreakdown ? "max-w-5xl" : "max-w-3xl"}`}>
+      className={`fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-auto rounded-md border border-slate-200 bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-slate-950/60 ${showPendingBreakdown ? "max-w-5xl" : "max-w-3xl"}`}>
       <header className="flex items-center justify-between gap-3 px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 id="dispatch-details-title" className="m-0 text-lg font-bold sm:text-xl">{title}</h2>
@@ -126,6 +126,7 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
           <table className="table table-sm w-full text-sm">
             <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
               <tr>
+                <th scope="col" className="w-12 whitespace-nowrap text-center">Sr No</th>
                 <th scope="col">Outlet / Invoice</th><th scope="col">Status</th><th scope="col">Collected by</th>
                 {showPendingBreakdown && <th scope="col" className="text-right">Invoice total</th>}
                 {showPendingBreakdown && <th scope="col" className="text-right">Collected</th>}
@@ -134,10 +135,11 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
               </tr>
             </thead>
             <tbody>
-              {entries.map(({ bill, amount, price, collected, cancelled }) => {
+              {entries.map(({ bill, amount, price, collected, cancelled }, index) => {
                 const [status, background, foreground] = statuses[getStatus(bill)];
                 return (
                   <tr key={bill.id} className="hover:bg-slate-50">
+                    <td className="text-center tabular-nums text-slate-500">{index + 1}</td>
                     <td className="min-w-40 py-3">
                       <span className="block font-semibold">{bill.outlet_name || "—"}</span>
                       <span className="whitespace-nowrap text-xs text-slate-600">{bill.invoice_number || bill.sticker_number || `#${bill.id}`}</span>
