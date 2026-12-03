@@ -170,6 +170,8 @@ export const enforceManagedUserApiScope = (req, res, next) => {
         allowed = method === 'GET' && (
             hasDms
             || permissions.has('dashboard')
+            || permissions.has('add_sales')
+            || permissions.has('upload_invoice')
             || permissions.has('bank_deposit')
             || permissions.has('update_payment')
             || permissions.has('create_staff')
