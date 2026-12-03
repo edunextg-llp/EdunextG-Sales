@@ -143,7 +143,15 @@ export const enforceManagedUserApiScope = (req, res, next) => {
     const isGet = method === 'GET';
 
     let allowed = false;
-    if (/^\/document-assignments(?:\/upload-signature|\/\d+\/link)?$/.test(path) || path === '/document-assignment-delivery-boys') {
+    if (['/document-assignments/upload-signature', '/document-assignments/read-invoice', '/document-assignments/invoice-upload'].includes(path)) {
+        // Add Sales and Upload Invoice users use these endpoints to upload a PDF and
+        // queue the automatic Add Sales entry. They do not need Dashboard permission.
+        allowed = method === 'POST' && (
+            permissions.has('dashboard')
+            || permissions.has('add_sales')
+            || permissions.has('upload_invoice')
+        );
+    } else if (/^\/document-assignments(?:\/\d+\/link)?$/.test(path) || path === '/document-assignment-delivery-boys') {
         allowed = (method === 'GET' || method === 'POST') && permissions.has('dashboard');
     } else if (/^\/areas\/(?:staff|company)\/\d+$/.test(path)) {
         // Dashboard users need the Assign dialog's queues, assignee options and area lists.
