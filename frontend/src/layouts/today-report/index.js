@@ -136,7 +136,7 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
             <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
               <tr>
                 <th scope="col" className="w-12 whitespace-nowrap text-center">Sr No</th>
-                <th scope="col">Outlet / Invoice</th><th scope="col">Status / Updated</th><th scope="col">Collected by</th>
+                <th scope="col">Outlet / Invoice</th><th scope="col">Company</th><th scope="col">Status / Updated</th><th scope="col">Collected by</th>
                 {showPendingBreakdown && <th scope="col" className="text-right">Invoice total</th>}
                 {showPendingBreakdown && <th scope="col" className="text-right">Collected</th>}
                 {showCancelled && <th scope="col" className="text-right">Cancelled</th>}
@@ -153,6 +153,7 @@ function DispatchDetails({ title, color, entries, total, showPendingBreakdown, o
                       <span className="block font-semibold">{bill.outlet_name || "—"}</span>
                       <span className="whitespace-nowrap text-xs text-slate-600">{bill.invoice_number || bill.sticker_number || `#${bill.id}`}</span>
                     </td>
+                    <td className="min-w-28">{bill.company_name || "—"}</td>
                     <td>
                       <span className="inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold" style={{ backgroundColor: background, color: foreground }}>{status}</span>
                       <span className="mt-1 block whitespace-nowrap text-xs text-slate-500">{formatStatusTime(bill.status_updated_at)}</span>
