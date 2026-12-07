@@ -75,6 +75,17 @@ const emptyReportData = {
   creditRangeSummary: [],
 };
 
+// Each /staff/reports call asks only for the sections it shows: the full report is ~5 MB and the
+// main cards poll every 8s.
+const MAIN_REPORT_SECTIONS = [
+  "summary", "collectionByMode", "todayCollection", "monthlyCollection", "yearlyCollection", "salesByPeriod",
+  "pendingChequeReports", "duesReport", "staffSalesSummary", "companySalesSummary",
+  "deliveredCancellationDetails", "deliveredOutstandingDetails", "billRangeSummary", "creditRangeSummary",
+].join(",");
+const COLLECTION_DATE_SECTIONS = "todayCollection,todayCollectionDetails,todayCollectionEntries,todayCollectionSplit";
+const TOTAL_COLLECTION_SECTIONS = "collectionByMode,staffCollectionByDate";
+const TOTAL_COLLECTION_PRINT_SECTIONS = "collectionByMode,staffCollectionByDate,collectionDetails";
+
 const modeLabels = {
   cash: "Cash",
   upi: "Online",
@@ -574,7 +585,7 @@ function Dashboard() {
   const fetchReports = useCallback(async () => {
     const requestId = ++reportRequestId.current;
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ sections: MAIN_REPORT_SECTIONS });
       if (reportStartDate) params.set("startDate", reportStartDate);
       if (reportEndDate) params.set("endDate", reportEndDate);
       if (selectedSalesCompanyId) params.set("companyId", selectedSalesCompanyId);
@@ -629,6 +640,7 @@ function Dashboard() {
     const params = new URLSearchParams({
       startDate: date,
       endDate: date,
+      sections: COLLECTION_DATE_SECTIONS,
     });
     if (selectedSalesCompanyId) params.set("companyId", selectedSalesCompanyId);
     const response = await fetch(`${API}/staff/reports?${params.toString()}`);
@@ -645,12 +657,16 @@ function Dashboard() {
     };
   };
 
-  const fetchTotalCollectionReport = async (startDate, endDate, staffId = "") => {
+  const fetchTotalCollectionReport = async (startDate, endDate, staffId = "", withDetails = false) => {
     if (!startDate || !endDate) {
       return { collectionByMode: [], collectionDetails: [], staffCollectionByDate: [] };
     }
 
-    const params = new URLSearchParams({ startDate, endDate });
+    const params = new URLSearchParams({
+      startDate,
+      endDate,
+      sections: withDetails ? TOTAL_COLLECTION_PRINT_SECTIONS : TOTAL_COLLECTION_SECTIONS,
+    });
     if (staffId) {
       params.set("staffId", staffId);
     }
@@ -673,7 +689,7 @@ function Dashboard() {
       return [];
     }
 
-    const params = new URLSearchParams({ startDate, endDate });
+    const params = new URLSearchParams({ startDate, endDate, sections: "salesByPeriod" });
     if (staffId) {
       params.set("staffId", staffId);
     }
@@ -1237,15 +1253,13 @@ function Dashboard() {
       }`;
 
     try {
-      const data =
-        totalCollectionReportData.collectionDetails.length > 0 ||
-          totalCollectionReportData.collectionByMode.length > 0
-          ? totalCollectionReportData
-          : await fetchTotalCollectionReport(
-            totalCollectionFromDate,
-            totalCollectionToDate,
-            selectedCollectionStaffId
-          );
+      // The panel loads without per-bill details (they are large); fetch them only for printing.
+      const data = await fetchTotalCollectionReport(
+        totalCollectionFromDate,
+        totalCollectionToDate,
+        selectedCollectionStaffId,
+        true
+      );
 
       writeCollectionPrintReport(printWindow, data.collectionDetails || [], periodLabel);
     } catch (error) {
@@ -1822,8 +1836,8 @@ function Dashboard() {
         startDate={reportStartDate || ""}
         endDate={reportEndDate || ""}
         companyId={selectedSalesCompanyId}
+        companies={salesCompanies}
         periodLabel={reportPeriodLabel}
-        companyName={selectedSalesCompanyName}
         onClose={() => setBillRange(null)}
       />
 

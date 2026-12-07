@@ -3526,9 +3526,14 @@ export const getReports = async (req, res) => {
             return res.status(400).json({ error: 'staffId must be a positive integer' });
         }
 
+        // ?sections=summary,salesByPeriod — compute only what the caller shows (the dashboard polls).
+        const sections = String(req.query.sections || '')
+            .split(',').map((key) => key.trim()).filter(Boolean);
+
         const reports = await ReportModel.getReports(startDate || null, endDate || null, {
             companyId: parsedCompanyId,
             staffId: parsedStaffId,
+            sections,
         });
         res.set('Cache-Control', 'no-store');
         res.status(200).json(reports);

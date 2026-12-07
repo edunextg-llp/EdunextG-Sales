@@ -735,14 +735,14 @@ class ReportModel {
         const salesWhere = ReportModel.buildSalesWhere('ss', startDate, endDate, companyId, staffId);
         if (kind !== 'credit') {
             return {
-                sql: `SELECT ss.id AS sale_id, ss.price AS amount FROM staff_sales ss ${salesWhere.sql}`,
+                sql: `SELECT ss.id AS sale_id, ss.price AS amount, NULL AS credit_date FROM staff_sales ss ${salesWhere.sql}`,
                 params: salesWhere.params,
             };
         }
         const statusClause = salesWhere.sql ? ' AND' : 'WHERE';
         return {
-            sql: `SELECT sale_id, amount FROM (
-                     SELECT ss.id AS sale_id,
+            sql: `SELECT sale_id, amount, credit_date FROM (
+                     SELECT ss.id AS sale_id, credit.credit_date,
                             LEAST(
                                 GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
                                 COALESCE(credit.credit_balance, 0)
@@ -755,7 +755,8 @@ class ReportModel {
                      ) pay ON pay.sale_id = ss.id
                      LEFT JOIN (
                          SELECT cp.sale_id,
-                                SUM(GREATEST(cp.amount - COALESCE(repayments.paid_amount, 0), 0)) AS credit_balance
+                                SUM(GREATEST(cp.amount - COALESCE(repayments.paid_amount, 0), 0)) AS credit_balance,
+                                MIN(cp.payment_date) AS credit_date
                          FROM sale_payments cp
                          LEFT JOIN (
                              SELECT parent_credit_payment_id, SUM(amount) AS paid_amount
@@ -814,13 +815,24 @@ class ReportModel {
             params.push(range.max);
         }
         const [rows] = await db.execute(
-            `SELECT ss.id AS sale_id, ss.sale_date, ss.invoice_number, ss.sticker_number,
+            `SELECT ss.id AS sale_id, DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
+                    ss.invoice_number, ss.sticker_number,
                     ss.price, bills.amount, ss.packaging_status,
+                    DATE_FORMAT(bills.credit_date, '%Y-%m-%d') AS credit_date,
+                    DATEDIFF(CURDATE(), bills.credit_date) AS credit_age_days,
                     s.name AS staff_name,
+                    COALESCE(
+                        (SELECT GROUP_CONCAT(DISTINCT c_map.name ORDER BY c_map.name SEPARATOR ', ')
+                         FROM staff_companies scm
+                         JOIN companies c_map ON c_map.id = scm.company_id
+                         WHERE scm.staff_id = ss.staff_id),
+                        staff_company.name
+                    ) AS company_name,
                     sc.outlet_name, sc.location_name
              FROM (${source.sql}) bills
              INNER JOIN staff_sales ss ON ss.id = bills.sale_id
              LEFT JOIN staff s ON s.id = ss.staff_id
+             LEFT JOIN companies staff_company ON staff_company.id = s.company_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
              WHERE bills.amount >= ? ${maxClause}
              ORDER BY bills.amount DESC, ss.sale_date DESC, ss.id DESC
@@ -1197,84 +1209,56 @@ class ReportModel {
         return toNumberRows(rows);
     }
 
+    // Pending-cheque list for the dashboard: the undeposited-cheque check scans bank_deposits JSON for
+    // every cheque (~1.5s), and the dashboard polls every 8s, so keep the result for a short time.
+    static pendingChequeCache = new Map();
+
+    static async getPendingChequesCached(companyId) {
+        const key = String(companyId || 'all');
+        const hit = ReportModel.pendingChequeCache.get(key);
+        if (hit && hit.expires > Date.now()) return hit.promise;
+        const promise = ReportModel.getPendingCheques({ alarmOnly: false, companyId });
+        ReportModel.pendingChequeCache.set(key, { promise, expires: Date.now() + 60 * 1000 });
+        promise.catch(() => ReportModel.pendingChequeCache.delete(key));
+        return promise;
+    }
+
+    // sections: optional list of keys to compute (e.g. ['summary', 'salesByPeriod']).
+    // Empty / missing = every section, which keeps older callers unchanged.
     static async getReports(startDate, endDate, filters = {}) {
         const companyId = filters.companyId || null;
         const staffId = filters.staffId || null;
-        const [
-            summary,
-            collectionByMode,
-            collectionDetails,
-            todayCollection,
-            todayCollectionDetails,
-            monthlyCollection,
-            yearlyCollection,
-            salesByPeriod,
-            chequeReports,
-            pendingChequeReports,
-            duesReport,
-            creditDuesSummary,
-            staffSalesSummary,
-            staffMonthlySales,
-            companySalesSummary,
-            companyMonthlySales,
-            staffCollectionByDate,
-            deliveredCancellationDetails,
-            deliveredOutstandingDetails,
-            todayCollectionSplit,
-            todayCollectionEntries,
-            billRangeSummary,
-            creditRangeSummary,
-        ] = await Promise.all([
-            ReportModel.getSummary(startDate, endDate, companyId, staffId),
-            ReportModel.getCollectionByMode(startDate, endDate, staffId, companyId),
-            ReportModel.getCollectionDetails(startDate, endDate, staffId, companyId),
-            ReportModel.getTodayCollection(startDate, endDate, companyId),
-            ReportModel.getTodayCollectionDetails(startDate, endDate, companyId),
-            ReportModel.getMonthlyCollection(startDate, endDate),
-            ReportModel.getYearlyCollection(startDate, endDate),
-            ReportModel.getSalesByPeriod(startDate, endDate, companyId, staffId),
-            ReportModel.getChequeReports(startDate, endDate),
-            ReportModel.getPendingCheques({ alarmOnly: false, companyId }),
-            ReportModel.getDuesReport(),
-            ReportModel.getCreditDuesSummary(companyId),
-            ReportModel.getStaffSalesSummary(startDate, endDate, companyId, staffId),
-            ReportModel.getStaffMonthlySales(startDate, endDate, companyId, staffId),
-            ReportModel.getCompanySalesSummary(startDate, endDate, companyId, staffId),
-            ReportModel.getCompanyMonthlySales(startDate, endDate, companyId, staffId),
-            ReportModel.getStaffCollectionByDate(startDate, endDate, staffId),
-            ReportModel.getDeliveredCancellationDetails(startDate, endDate, companyId, staffId),
-            ReportModel.getDeliveredOutstandingDetails(startDate, endDate, companyId, staffId),
-            ReportModel.getTodayCollectionSplit(startDate, endDate, companyId),
-            ReportModel.getTodayCollectionEntries(startDate, endDate, companyId),
-            ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'bill'),
-            ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'credit'),
-        ]);
-
-        return {
-            summary,
-            collectionByMode,
-            collectionDetails,
-            todayCollection,
-            todayCollectionDetails,
-            monthlyCollection,
-            yearlyCollection,
-            salesByPeriod,
-            chequeReports,
-            pendingChequeReports,
-            duesReport,
-            creditDuesSummary,
-            staffSalesSummary,
-            staffMonthlySales,
-            companySalesSummary,
-            companyMonthlySales,
-            staffCollectionByDate,
-            deliveredCancellationDetails,
-            deliveredOutstandingDetails,
-            todayCollectionSplit,
-            todayCollectionEntries,
-            billRangeSummary,
-            creditRangeSummary,
+        const sections = Array.isArray(filters.sections) && filters.sections.length ? new Set(filters.sections) : null;
+        const jobs = {
+            summary: () => ReportModel.getSummary(startDate, endDate, companyId, staffId),
+            collectionByMode: () => ReportModel.getCollectionByMode(startDate, endDate, staffId, companyId),
+            collectionDetails: () => ReportModel.getCollectionDetails(startDate, endDate, staffId, companyId),
+            todayCollection: () => ReportModel.getTodayCollection(startDate, endDate, companyId),
+            todayCollectionDetails: () => ReportModel.getTodayCollectionDetails(startDate, endDate, companyId),
+            monthlyCollection: () => ReportModel.getMonthlyCollection(startDate, endDate),
+            yearlyCollection: () => ReportModel.getYearlyCollection(startDate, endDate),
+            salesByPeriod: () => ReportModel.getSalesByPeriod(startDate, endDate, companyId, staffId),
+            chequeReports: () => ReportModel.getChequeReports(startDate, endDate),
+            pendingChequeReports: () => (sections
+                ? ReportModel.getPendingChequesCached(companyId)
+                : ReportModel.getPendingCheques({ alarmOnly: false, companyId })),
+            duesReport: () => ReportModel.getDuesReport(),
+            creditDuesSummary: () => ReportModel.getCreditDuesSummary(companyId),
+            staffSalesSummary: () => ReportModel.getStaffSalesSummary(startDate, endDate, companyId, staffId),
+            staffMonthlySales: () => ReportModel.getStaffMonthlySales(startDate, endDate, companyId, staffId),
+            companySalesSummary: () => ReportModel.getCompanySalesSummary(startDate, endDate, companyId, staffId),
+            companyMonthlySales: () => ReportModel.getCompanyMonthlySales(startDate, endDate, companyId, staffId),
+            staffCollectionByDate: () => ReportModel.getStaffCollectionByDate(startDate, endDate, staffId),
+            deliveredCancellationDetails: () => ReportModel.getDeliveredCancellationDetails(startDate, endDate, companyId, staffId),
+            deliveredOutstandingDetails: () => ReportModel.getDeliveredOutstandingDetails(startDate, endDate, companyId, staffId),
+            todayCollectionSplit: () => ReportModel.getTodayCollectionSplit(startDate, endDate, companyId),
+            todayCollectionEntries: () => ReportModel.getTodayCollectionEntries(startDate, endDate, companyId),
+            billRangeSummary: () => ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'bill'),
+            creditRangeSummary: () => ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'credit'),
         };
+        const keys = Object.keys(jobs).filter((key) => !sections || sections.has(key));
+        const results = await Promise.all(keys.map((key) => jobs[key]()));
+        return Object.fromEntries(keys.map((key, index) => [key, results[index]]));
     }
 }
 

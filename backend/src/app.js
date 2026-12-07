@@ -15,6 +15,7 @@ import maintenanceRoutes from './routes/maintenanceRoutes.js';
 import { maintenanceGuard } from './services/maintenance.js';
 import { auditStaffChanges } from './middlewares/auditMiddleware.js';
 import { requestContextMiddleware } from './utils/requestContext.js';
+import { gzipJson } from './middlewares/gzipJson.js';
 import {
     enforceManagedUserApiScope,
     enforceStaffApiScope,
@@ -27,6 +28,8 @@ const app = express();
 
 // Middleware
 app.use(cors());
+// Gzip JSON responses: the sales lists polled every 8s are ~9 MB uncompressed.
+app.use(gzipJson);
 app.use('/api/staff/dms-sales/drafts', bodyParser.json({ limit: '1mb' }));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
