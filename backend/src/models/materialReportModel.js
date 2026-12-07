@@ -23,7 +23,7 @@ function reportError(code, extra = {}) {
 }
 
 const REPORT_SELECT = `
-    SELECT r.id, r.sale_id, CONCAT('BP', r.sale_id) AS bp_sale_id, r.report_type, r.photo_url, r.amount, r.remarks,
+    SELECT r.id, r.sale_id, CONCAT('BP', r.sale_id) AS bp_sale_id, r.report_type, r.photo_url, r.bill_front_photo_url, r.bill_back_photo_url, r.amount, r.remarks,
            r.product_name, r.product_qty,
            r.star_awarded, r.packed_by_id, r.packer_reason,
            DATE_FORMAT(r.packer_reason_at, '%Y-%m-%d %H:%i:%s') AS packer_reason_at,
@@ -98,7 +98,7 @@ class MaterialReportModel {
         return rows.length > 0;
     }
 
-    static async createExtra(deliveryBoyId, saleId, { productName, productQty, photoUrl, remarks }) {
+    static async createExtra(deliveryBoyId, saleId, { productName, productQty, billFrontUrl, billBackUrl, remarks }) {
         const connection = await db.getConnection();
         try {
             await connection.beginTransaction();
@@ -106,9 +106,9 @@ class MaterialReportModel {
             if (await this.hasActiveReport(connection, saleId, 'extra')) throw reportError('ALREADY_REPORTED');
             const [result] = await connection.execute(
                 `INSERT INTO delivery_material_reports
-                 (sale_id, delivery_boy_id, report_type, product_name, product_qty, photo_url, remarks, star_awarded, packed_by_id, review_status)
-                 VALUES (?, ?, 'extra', ?, ?, ?, ?, 1, ?, 'pending')`,
-                [saleId, deliveryBoyId, productName, productQty, photoUrl || null, remarks || null, sale.packed_by_id || null]
+                 (sale_id, delivery_boy_id, report_type, product_name, product_qty, bill_front_photo_url, bill_back_photo_url, remarks, star_awarded, packed_by_id, review_status)
+                 VALUES (?, ?, 'extra', ?, ?, ?, ?, ?, 1, ?, 'pending')`,
+                [saleId, deliveryBoyId, productName, productQty, billFrontUrl || null, billBackUrl || null, remarks || null, sale.packed_by_id || null]
             );
             await connection.commit();
             return result.insertId;
@@ -118,7 +118,7 @@ class MaterialReportModel {
         } finally { connection.release(); }
     }
 
-    static async createLess(deliveryBoyId, saleId, { amount, remarks }) {
+    static async createLess(deliveryBoyId, saleId, { amount, billFrontUrl, billBackUrl, remarks }) {
         const connection = await db.getConnection();
         try {
             await connection.beginTransaction();
@@ -144,9 +144,9 @@ class MaterialReportModel {
             }, connection);
             const [result] = await connection.execute(
                 `INSERT INTO delivery_material_reports
-                 (sale_id, delivery_boy_id, report_type, amount, remarks, packed_by_id, cancellation_id, review_status)
-                 VALUES (?, ?, 'less', ?, ?, ?, ?, 'pending')`,
-                [saleId, deliveryBoyId, amount, remarks || null, sale.packed_by_id || null, cancellationId]
+                 (sale_id, delivery_boy_id, report_type, amount, bill_front_photo_url, bill_back_photo_url, remarks, packed_by_id, cancellation_id, review_status)
+                 VALUES (?, ?, 'less', ?, ?, ?, ?, ?, ?, 'pending')`,
+                [saleId, deliveryBoyId, amount, billFrontUrl || null, billBackUrl || null, remarks || null, sale.packed_by_id || null, cancellationId]
             );
             await PaymentModel.recalculateSaleTotals(connection, saleId);
             await connection.commit();

@@ -1,5 +1,5 @@
 import { requireCreditPhoto } from '../middlewares/requireCreditPhoto.js';
-import { authorizeCreditPhoto, receiveCreditPhoto, saveCreditPhoto, getCreditPhoto } from '../controllers/creditPhotoController.js';
+import { authorizeCreditPhoto, receiveBillPhotos, receiveCreditPhoto, saveCreditPhoto, getCreditPhoto } from '../controllers/creditPhotoController.js';
 import express from 'express';
 const router = express.Router();
 import * as deliveryBoyController from '../controllers/deliveryBoyController.js';
@@ -77,8 +77,8 @@ router.put('/mobile/items/:saleId/collection', verifyDeliveryBoyToken, requireCr
 // Extra / less material found after delivery.
 router.get('/mobile/stars', verifyDeliveryBoyToken, materialReports.getMobileStars);
 router.get('/mobile/items/:saleId/material-reports', verifyDeliveryBoyToken, materialReports.getMobileSaleReports);
-router.post('/mobile/items/:saleId/material-reports/extra', verifyDeliveryBoyToken, receiveCreditPhoto, materialReports.submitMobileExtra);
-router.post('/mobile/items/:saleId/material-reports/less', verifyDeliveryBoyToken, materialReports.submitMobileLess);
+router.post('/mobile/items/:saleId/material-reports/extra', verifyDeliveryBoyToken, receiveBillPhotos, materialReports.submitMobileExtra);
+router.post('/mobile/items/:saleId/material-reports/less', verifyDeliveryBoyToken, receiveBillPhotos, materialReports.submitMobileLess);
 router.get('/permissions', verifyTokenMiddleware, requireRole('admin'), deliveryBoyController.getPermissionUsers);
 router.put('/:id/permissions', verifyTokenMiddleware, requireRole('admin'), deliveryBoyController.updatePermissionUser);
 router.post('/', verifyTokenMiddleware, requireRole('admin'), deliveryBoyController.createDeliveryBoy);

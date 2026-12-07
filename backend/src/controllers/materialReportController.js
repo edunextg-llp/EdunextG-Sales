@@ -51,7 +51,33 @@ export async function getMobileStars(req, res) {
     } catch (error) { return sendError(res, error, 'Stars load failed:'); }
 }
 
-// JSON or multipart: productName + productQty, optional remarks and optional photo (file).
+// Both sides of the bill are required: the front side and the back side with the outlet's signature.
+async function uploadBillPhotos(req, res) {
+    const front = req.files?.billFront?.[0];
+    const back = req.files?.billBack?.[0];
+    if (!front?.buffer) { res.status(400).json({ error: 'Upload the bill front side photo.' }); return null; }
+    if (!back?.buffer) { res.status(400).json({ error: 'Upload the bill back side photo with signature.' }); return null; }
+    if (!isCreditPhoto(front.buffer) || !isCreditPhoto(back.buffer)) {
+        res.status(400).json({ error: 'The photo must be JPG, PNG, or WebP.' });
+        return null;
+    }
+    if (!isCloudinaryConfigured()) {
+        res.status(503).json({ error: 'Photo storage is not configured. Please contact your administrator.' });
+        return null;
+    }
+    const urls = [];
+    for (const file of [front, back]) {
+        const photo = await compressPhoto(file.buffer, { targetBytes: MOBILE_TARGET_PHOTO_BYTES });
+        if (photo.bytes > MOBILE_MAX_PHOTO_BYTES) { res.status(413).json({ error: MOBILE_PHOTO_TOO_LARGE }); return null; }
+        const upload = await uploadBufferToCloudinary(photo.buffer, {
+            folder: 'material-reports', resourceType: 'image', uploadOptions: { format: 'jpg' },
+        });
+        urls.push(upload.secure_url);
+    }
+    return { billFrontUrl: urls[0], billBackUrl: urls[1] };
+}
+
+// Multipart: productName + productQty, optional remarks, and billFront + billBack photos (required).
 export async function submitMobileExtra(req, res) {
     const saleId = parseSaleId(req, res);
     if (!saleId) return undefined;
@@ -66,21 +92,13 @@ export async function submitMobileExtra(req, res) {
     try {
         // Check access first so nothing is uploaded for a sale the delivery boy can't report.
         await MaterialReportModel.getReportableSale(db, req.deliveryBoyId, saleId);
-        let photoUrl = null;
-        if (req.file?.buffer) {
-            if (!isCreditPhoto(req.file.buffer)) return res.status(400).json({ error: 'The photo must be JPG, PNG, or WebP.' });
-            if (!isCloudinaryConfigured()) return res.status(503).json({ error: 'Photo storage is not configured. Please contact your administrator.' });
-            const photo = await compressPhoto(req.file.buffer, { targetBytes: MOBILE_TARGET_PHOTO_BYTES });
-            if (photo.bytes > MOBILE_MAX_PHOTO_BYTES) return res.status(413).json({ error: MOBILE_PHOTO_TOO_LARGE });
-            const upload = await uploadBufferToCloudinary(photo.buffer, {
-                folder: 'material-reports', resourceType: 'image', uploadOptions: { format: 'jpg' },
-            });
-            photoUrl = upload.secure_url;
-        }
+        if (await MaterialReportModel.hasActiveReport(db, saleId, 'extra')) throw new Error('ALREADY_REPORTED');
+        const photos = await uploadBillPhotos(req, res);
+        if (!photos) return undefined;
         const id = await MaterialReportModel.createExtra(req.deliveryBoyId, saleId, {
             productName,
             productQty,
-            photoUrl,
+            ...photos,
             remarks: cleanText(req.body?.remarks),
         });
         const stars = await MaterialReportModel.getStars(req.deliveryBoyId);
@@ -88,6 +106,7 @@ export async function submitMobileExtra(req, res) {
     } catch (error) { return sendError(res, error, 'Extra material report failed:'); }
 }
 
+// Multipart: amount, optional remarks, and billFront + billBack photos (required).
 export async function submitMobileLess(req, res) {
     const saleId = parseSaleId(req, res);
     if (!saleId) return undefined;
@@ -97,8 +116,13 @@ export async function submitMobileLess(req, res) {
         return res.status(400).json({ error: 'Enter a positive amount with at most two decimal places.' });
     }
     try {
+        await MaterialReportModel.getReportableSale(db, req.deliveryBoyId, saleId);
+        if (await MaterialReportModel.hasActiveReport(db, saleId, 'less')) throw new Error('ALREADY_REPORTED');
+        const photos = await uploadBillPhotos(req, res);
+        if (!photos) return undefined;
         const result = await MaterialReportModel.createLess(req.deliveryBoyId, saleId, {
             amount,
+            ...photos,
             remarks: cleanText(req.body?.remarks),
         });
         return res.status(201).json({

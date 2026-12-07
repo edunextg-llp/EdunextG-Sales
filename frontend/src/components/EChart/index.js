@@ -25,13 +25,16 @@ export const CHART_BASE = {
 };
 
 // <EChart option={...} height={300} />: sizes itself to its box and follows resizes.
-function EChart({ option, height, ariaLabel }) {
+function EChart({ option, height, ariaLabel, onClick }) {
   const boxRef = useRef(null);
   const chartRef = useRef(null);
+  const clickRef = useRef(onClick);
+  clickRef.current = onClick;
 
   useEffect(() => {
     const chart = echarts.init(boxRef.current, null, { renderer: "svg" });
     chartRef.current = chart;
+    chart.on("click", (params) => clickRef.current?.(params));
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(boxRef.current);
     return () => {
@@ -52,7 +55,8 @@ EChart.propTypes = {
   option: PropTypes.object.isRequired,
   height: PropTypes.number,
   ariaLabel: PropTypes.string,
+  onClick: PropTypes.func,
 };
-EChart.defaultProps = { height: 300, ariaLabel: "Chart" };
+EChart.defaultProps = { height: 300, ariaLabel: "Chart", onClick: undefined };
 
 export default EChart;

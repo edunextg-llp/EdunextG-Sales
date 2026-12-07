@@ -29,10 +29,11 @@ import { COMPANY_TYPES, useCompanyTypeLookup } from "utils/companyTypes";
 import AssignDialog from "./AssignDialog";
 import OutletAnalysis from "./OutletAnalysis";
 import CompanyInsights from "./CompanyInsights";
+import BillRangeDialog from "./BillRangeDialog";
 import {
   COMPANY_NAME, MODE_COLORS, Icon as TwIcon, SelectField, DateField, IconAction, Panel, KpiCard, CollectionSplit,
   MonthlySalesChart, PaymentModeDonut, CollectionByPeriodChart, SalesStatusBars,
-  WeeklySalesTrend, RankedBars, CreditAgeingChart, ChequeStatusList,
+  WeeklySalesTrend, RankedBars, CreditAgeingChart, ChequeStatusList, BillRangeChart,
 } from "./ui";
 
 const API = (process.env.REACT_APP_API_URL);
@@ -70,6 +71,8 @@ const emptyReportData = {
   staffCollectionByDate: [],
   deliveredCancellationDetails: [],
   deliveredOutstandingDetails: [],
+  billRangeSummary: [],
+  creditRangeSummary: [],
 };
 
 const modeLabels = {
@@ -462,6 +465,7 @@ function Dashboard() {
   const [activeDashboardTab] = useState("sales");
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [chequeDialogOpen, setChequeDialogOpen] = useState(false);
+  const [billRange, setBillRange] = useState(null);
   const [paidCollectionDialogOpen, setPaidCollectionDialogOpen] = useState(false);
   const [deliveredAmountDialogOpen, setDeliveredAmountDialogOpen] = useState(false);
   const [outstandingDialogOpen, setOutstandingDialogOpen] = useState(false);
@@ -1476,6 +1480,30 @@ function Dashboard() {
               </Panel>
             </div>
 
+            {/* Bill value and credit due by amount range, side by side */}
+            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Panel
+                icon="receipt_long" title="Bills by Amount"
+                subtitle={`Number of bills in each value range · ${reportPeriodLabel} · click a bar to see the bills`}
+              >
+                <BillRangeChart
+                  rows={reportData.billRangeSummary || []}
+                  onSelect={(row) => setBillRange({ kind: "bill", range_key: row.range_key })}
+                />
+              </Panel>
+
+              <Panel
+                icon="credit_card" title="Credit by Amount"
+                subtitle={`Delivered bills with credit still due, by credit amount · ${reportPeriodLabel} · click a bar to see the bills`}
+              >
+                <BillRangeChart
+                  rows={reportData.creditRangeSummary || []} color="#d03b3b" hoverColor="#a52b2b" valueLabel="Credit due"
+                  emptyText="No credit due in the selected period"
+                  onSelect={(row) => setBillRange({ kind: "credit", range_key: row.range_key })}
+                />
+              </Panel>
+            </div>
+
             {/* Outlet-wise sales, orders and growth (same date range and company as the cards above) */}
             <OutletAnalysis
               startDate={reportStartDate || ""}
@@ -1785,6 +1813,19 @@ function Dashboard() {
           </MDButton>
         </DialogActions>
       </Dialog>
+
+      <BillRangeDialog
+        open={Boolean(billRange)}
+        kind={billRange?.kind || "bill"}
+        rangeKey={billRange?.range_key || ""}
+        ranges={(billRange?.kind === "credit" ? reportData.creditRangeSummary : reportData.billRangeSummary) || []}
+        startDate={reportStartDate || ""}
+        endDate={reportEndDate || ""}
+        companyId={selectedSalesCompanyId}
+        periodLabel={reportPeriodLabel}
+        companyName={selectedSalesCompanyName}
+        onClose={() => setBillRange(null)}
+      />
 
       <Dialog open={chequeDialogOpen} onClose={() => setChequeDialogOpen(false)} fullWidth maxWidth="lg">
         <DialogTitle>Pending Cheque Deposit</DialogTitle>

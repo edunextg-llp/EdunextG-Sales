@@ -30,6 +30,18 @@ function receiver(maxBytes, targetBytes, tooLarge) {
 
 /** Delivery and staff mobile apps: up to 3 MB, stored under 50 KB. */
 export const receiveCreditPhoto = receiver(MOBILE_MAX_PHOTO_BYTES, MOBILE_TARGET_PHOTO_BYTES, MOBILE_PHOTO_TOO_LARGE);
+/** Extra / less material: bill front side and signed back side, each up to 3 MB. */
+export function receiveBillPhotos(req, res, next) {
+    const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MOBILE_MAX_PHOTO_BYTES, files: 2 } })
+        .fields([{ name: 'billFront', maxCount: 1 }, { name: 'billBack', maxCount: 1 }]);
+    return upload(req, res, (error) => {
+        if (error) {
+            return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400)
+                .json({ error: error.code === 'LIMIT_FILE_SIZE' ? MOBILE_PHOTO_TOO_LARGE : 'Unable to read photo upload.' });
+        }
+        return next();
+    });
+}
 /** Web portal: up to 1 MB, stored at about 70 KB. */
 export const receiveWebCreditPhoto = receiver(MAX_PHOTO_BYTES, TARGET_PHOTO_BYTES, PHOTO_TOO_LARGE);
 

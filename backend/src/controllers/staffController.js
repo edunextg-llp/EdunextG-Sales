@@ -3538,6 +3538,38 @@ export const getReports = async (req, res) => {
     }
 };
 
+// GET /api/staff/reports/bills-by-range?range=500-2000&kind=bill|credit&startDate&endDate&companyId&staffId
+// Dashboard > Bills by Amount: every bill whose value falls in the clicked range.
+export const getBillsByRange = async (req, res) => {
+    try {
+        const { range, kind, startDate, endDate, companyId, staffId } = req.query;
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+        if (kind && kind !== 'bill' && kind !== 'credit') {
+            return res.status(400).json({ error: 'kind must be bill or credit' });
+        }
+        if ((startDate && !datePattern.test(startDate)) || (endDate && !datePattern.test(endDate))) {
+            return res.status(400).json({ error: 'Dates must be YYYY-MM-DD' });
+        }
+        const parsedCompanyId = companyId ? Number(companyId) : null;
+        const parsedStaffId = staffId ? Number(staffId) : null;
+        if (companyId && (!Number.isInteger(parsedCompanyId) || parsedCompanyId <= 0)) {
+            return res.status(400).json({ error: 'companyId must be a positive integer' });
+        }
+        if (staffId && (!Number.isInteger(parsedStaffId) || parsedStaffId <= 0)) {
+            return res.status(400).json({ error: 'staffId must be a positive integer' });
+        }
+        const bills = await ReportModel.getBillsByRange(
+            String(range || ''), startDate || null, endDate || null, parsedCompanyId, parsedStaffId, kind || 'bill'
+        );
+        if (bills === null) return res.status(400).json({ error: 'Unknown bill range' });
+        res.set('Cache-Control', 'no-store');
+        res.status(200).json(bills);
+    } catch (error) {
+        console.error('Error fetching bills by range:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+};
+
 // GET /api/staff/reports/outlets?startDate&endDate&companyId&staffId
 // Dashboard > Outlet Analysis: outlet-wise sales, invoices and growth against the previous period.
 export const getOutletAnalysis = async (req, res) => {

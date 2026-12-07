@@ -2877,6 +2877,16 @@ export async function ensureSchema() {
                 await connection.query('ALTER TABLE delivery_material_reports ADD COLUMN product_qty DECIMAL(10, 2) NULL');
                 console.log('product_name / product_qty on delivery_material_reports');
             }
+            // Extra / less reports carry the bill's front side and the signed back side.
+            const [billPhotoColumn] = await connection.query(
+                `SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_material_reports' AND COLUMN_NAME = 'bill_front_photo_url'`
+            );
+            if (!billPhotoColumn.length) {
+                await connection.query('ALTER TABLE delivery_material_reports ADD COLUMN bill_front_photo_url VARCHAR(1024) NULL');
+                await connection.query('ALTER TABLE delivery_material_reports ADD COLUMN bill_back_photo_url VARCHAR(1024) NULL');
+                console.log('bill_front_photo_url / bill_back_photo_url on delivery_material_reports');
+            }
             // Ensure DEEP and SUNANDA BISWAS can review material reports on every startup,
             // including databases where the product columns were added by an earlier migration.
             await connection.query(

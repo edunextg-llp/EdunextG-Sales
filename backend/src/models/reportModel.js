@@ -719,6 +719,117 @@ class ReportModel {
         return toNumberRows(rows);
     }
 
+    // Bill-value ranges for the dashboard "Bills by Amount" chart: min inclusive, max exclusive.
+    static BILL_RANGES = [
+        { key: '0-500', min: 0, max: 500 },
+        { key: '500-2000', min: 500, max: 2000 },
+        { key: '2000-5000', min: 2000, max: 5000 },
+        { key: '5000-15000', min: 5000, max: 15000 },
+        { key: '15000-30000', min: 15000, max: 30000 },
+        { key: '30000+', min: 30000, max: null },
+    ];
+
+    // Per-bill amount source for the range charts. kind 'bill' = invoice value of every bill;
+    // kind 'credit' = open credit on delivered bills (same formula as the "Credit" KPI).
+    static billAmountSource(kind, startDate, endDate, companyId, staffId) {
+        const salesWhere = ReportModel.buildSalesWhere('ss', startDate, endDate, companyId, staffId);
+        if (kind !== 'credit') {
+            return {
+                sql: `SELECT ss.id AS sale_id, ss.price AS amount FROM staff_sales ss ${salesWhere.sql}`,
+                params: salesWhere.params,
+            };
+        }
+        const statusClause = salesWhere.sql ? ' AND' : 'WHERE';
+        return {
+            sql: `SELECT sale_id, amount FROM (
+                     SELECT ss.id AS sale_id,
+                            LEAST(
+                                GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                                COALESCE(credit.credit_balance, 0)
+                            ) AS amount
+                     FROM staff_sales ss
+                     LEFT JOIN (
+                         SELECT sale_id,
+                                SUM(CASE WHEN payment_mode IN ('cash', 'upi', 'cheque') THEN amount ELSE 0 END) AS collection_amount
+                         FROM sale_payments GROUP BY sale_id
+                     ) pay ON pay.sale_id = ss.id
+                     LEFT JOIN (
+                         SELECT cp.sale_id,
+                                SUM(GREATEST(cp.amount - COALESCE(repayments.paid_amount, 0), 0)) AS credit_balance
+                         FROM sale_payments cp
+                         LEFT JOIN (
+                             SELECT parent_credit_payment_id, SUM(amount) AS paid_amount
+                             FROM sale_payments
+                             WHERE parent_credit_payment_id IS NOT NULL
+                               AND payment_mode IN ('cash', 'upi', 'cheque')
+                             GROUP BY parent_credit_payment_id
+                         ) repayments ON repayments.parent_credit_payment_id = cp.id
+                         WHERE cp.payment_mode = 'credit'
+                         GROUP BY cp.sale_id
+                     ) credit ON credit.sale_id = ss.id
+                     LEFT JOIN (
+                         SELECT sale_id, SUM(amount) AS cancelled_amount
+                         FROM order_cancellations GROUP BY sale_id
+                     ) cancelled ON cancelled.sale_id = ss.id
+                     ${salesWhere.sql}${statusClause} ss.packaging_status = 'delivered'
+                  ) credit_bills
+                  WHERE amount > 0`,
+            params: salesWhere.params,
+        };
+    }
+
+    static async getBillRangeSummary(startDate, endDate, companyId = null, staffId = null, kind = 'bill') {
+        const source = ReportModel.billAmountSource(kind, startDate, endDate, companyId, staffId);
+        const caseSql = ReportModel.BILL_RANGES
+            .map((r) => (r.max === null
+                ? `WHEN amount >= ${r.min} THEN '${r.key}'`
+                : `WHEN amount >= ${r.min} AND amount < ${r.max} THEN '${r.key}'`))
+            .join(' ');
+        const [rows] = await db.execute(
+            `SELECT CASE ${caseSql} END AS range_key,
+                    COUNT(*) AS count,
+                    COALESCE(SUM(amount), 0) AS total_amount
+             FROM (${source.sql}) bills
+             GROUP BY range_key`,
+            source.params
+        );
+        const byKey = new Map(rows.map((row) => [row.range_key, row]));
+        return ReportModel.BILL_RANGES.map((range) => ({
+            range_key: range.key,
+            min: range.min,
+            max: range.max,
+            count: Number(byKey.get(range.key)?.count) || 0,
+            total_amount: Number(byKey.get(range.key)?.total_amount) || 0,
+        }));
+    }
+
+    static async getBillsByRange(rangeKey, startDate, endDate, companyId = null, staffId = null, kind = 'bill') {
+        const range = ReportModel.BILL_RANGES.find((r) => r.key === rangeKey);
+        if (!range) return null;
+        const source = ReportModel.billAmountSource(kind, startDate, endDate, companyId, staffId);
+        const params = [...source.params, range.min];
+        let maxClause = '';
+        if (range.max !== null) {
+            maxClause = 'AND bills.amount < ?';
+            params.push(range.max);
+        }
+        const [rows] = await db.execute(
+            `SELECT ss.id AS sale_id, ss.sale_date, ss.invoice_number, ss.sticker_number,
+                    ss.price, bills.amount, ss.packaging_status,
+                    s.name AS staff_name,
+                    sc.outlet_name, sc.location_name
+             FROM (${source.sql}) bills
+             INNER JOIN staff_sales ss ON ss.id = bills.sale_id
+             LEFT JOIN staff s ON s.id = ss.staff_id
+             LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+             WHERE bills.amount >= ? ${maxClause}
+             ORDER BY bills.amount DESC, ss.sale_date DESC, ss.id DESC
+             LIMIT 5000`,
+            params
+        );
+        return toNumberRows(rows);
+    }
+
     static async getCompanySalesSummary(startDate, endDate, companyId = null, staffId = null) {
         const salesWhere = ReportModel.buildSalesWhere('ss', startDate, endDate, companyId, staffId);
         const [rows] = await db.execute(
@@ -1111,6 +1222,8 @@ class ReportModel {
             deliveredOutstandingDetails,
             todayCollectionSplit,
             todayCollectionEntries,
+            billRangeSummary,
+            creditRangeSummary,
         ] = await Promise.all([
             ReportModel.getSummary(startDate, endDate, companyId, staffId),
             ReportModel.getCollectionByMode(startDate, endDate, staffId, companyId),
@@ -1133,6 +1246,8 @@ class ReportModel {
             ReportModel.getDeliveredOutstandingDetails(startDate, endDate, companyId, staffId),
             ReportModel.getTodayCollectionSplit(startDate, endDate, companyId),
             ReportModel.getTodayCollectionEntries(startDate, endDate, companyId),
+            ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'bill'),
+            ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'credit'),
         ]);
 
         return {
@@ -1157,6 +1272,8 @@ class ReportModel {
             deliveredOutstandingDetails,
             todayCollectionSplit,
             todayCollectionEntries,
+            billRangeSummary,
+            creditRangeSummary,
         };
     }
 }

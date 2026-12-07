@@ -295,6 +295,15 @@ function MaterialReports() {
                               <Icon name="photo_camera" className="text-[15px]" />View photo
                             </a>
                           )}
+                          {(report.bill_front_photo_url || report.bill_back_photo_url) && (
+                            <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                              {[["Bill front", report.bill_front_photo_url], ["Bill back (signed)", report.bill_back_photo_url]].map(([label, url]) => url && (
+                                <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] font-semibold text-blue-700 hover:underline">
+                                  <Icon name="photo_camera" className="text-[15px]" />{label}
+                                </a>
+                              ))}
+                            </span>
+                          )}
                           {report.remarks && <span className="block text-[12px] text-slate-500">{report.remarks}</span>}
                         </td>
                         <td className={td}>

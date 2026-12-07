@@ -200,6 +200,59 @@ export function MonthlySalesChart({ dataset }) {
 }
 MonthlySalesChart.propTypes = { dataset: PropTypes.arrayOf(PropTypes.object).isRequired };
 
+// Bills by amount range: bar height = number of bills; click a bar to list its bills.
+export const BILL_RANGE_LABELS = {
+  "0-500": "0 – 500",
+  "500-2000": "500 – 2,000",
+  "2000-5000": "2,000 – 5,000",
+  "5000-15000": "5,000 – 15,000",
+  "15000-30000": "15,000 – 30,000",
+  "30000+": "30,000+",
+};
+
+export function BillRangeChart({ rows, onSelect, color, hoverColor, valueLabel, emptyText }) {
+  const option = useMemo(() => ({
+    grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow", shadowStyle: { color: "rgba(42,120,214,0.06)" } },
+      formatter: (params) => {
+        const row = rows[params[0].dataIndex] || {};
+        return `<div style="font-weight:600;margin-bottom:2px">Rs. ${params[0].axisValue}</div>`
+          + `Bills: <b>${row.count || 0}</b><br/>${valueLabel}: <b>${rs(row.total_amount)}</b>`
+          + "<div style=\"color:#64748b;margin-top:4px;font-size:11px\">Click to see the bills</div>";
+      },
+    },
+    xAxis: {
+      type: "category", data: rows.map((r) => BILL_RANGE_LABELS[r.range_key] || r.range_key), ...axisCommon,
+      axisLabel: { ...axisCommon.axisLabel, interval: 0, rotate: 30, margin: 10 },
+    },
+    yAxis: { type: "value", minInterval: 1, ...axisCommon, axisLine: { show: false } },
+    series: [{
+      type: "bar", name: "Bills", data: rows.map((r) => r.count), barMaxWidth: 44, cursor: "pointer",
+      label: { show: true, position: "top", color: CHART_TEXT.primary, fontSize: 11, fontWeight: 600 },
+      itemStyle: { color, borderRadius: [4, 4, 0, 0] },
+      emphasis: { itemStyle: { color: hoverColor } },
+    }],
+  }), [rows, color, hoverColor, valueLabel]);
+  if (!rows.some((r) => r.count > 0)) return <EmptyChart text={emptyText} />;
+  return (
+    <EChart
+      option={option} height={300} ariaLabel="Number of bills by amount range"
+      onClick={(params) => { const row = rows[params.dataIndex]; if (row) onSelect(row); }}
+    />
+  );
+}
+BillRangeChart.propTypes = {
+  rows: PropTypes.arrayOf(PropTypes.object).isRequired,
+  onSelect: PropTypes.func.isRequired,
+  color: PropTypes.string,
+  hoverColor: PropTypes.string,
+  valueLabel: PropTypes.string,
+  emptyText: PropTypes.string,
+};
+BillRangeChart.defaultProps = { color: MODE_COLORS.cash, hoverColor: "#1c5cab", valueLabel: "Value", emptyText: "No bills in the selected period" };
+
 // Cash / Online / Cheque donut + value list (values always visible as text).
 export function PaymentModeDonut({ data }) {
   const total = data.reduce((sum, item) => sum + (Number(item.value) || 0), 0);

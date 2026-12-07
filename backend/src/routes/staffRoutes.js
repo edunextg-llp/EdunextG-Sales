@@ -245,6 +245,7 @@ router.get('/sales/lookup/outlet-invoices', staffController.getLookupOutletInvoi
 router.get('/sales/cancelled', staffController.getCancelledDeliverySales);
 router.get('/reports', staffController.getReports);
 router.get('/reports/outlets', staffController.getOutletAnalysis);
+router.get('/reports/bills-by-range', staffController.getBillsByRange);
 router.get('/reports/company-insights', getCompanyInsights);
 router.get('/reports/payments', staffController.getPaymentDetailsReport);
 router.get('/reports/today', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getTodayReport);
