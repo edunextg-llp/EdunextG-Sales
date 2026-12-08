@@ -2897,6 +2897,46 @@ export async function ensureSchema() {
             );
         }
 
+        // Employee handover: a leaving employee's outlets (with their open credit), beats and
+        // companies go to the new employee from the handover date. Bills keep their seller, and
+        // staff_outlet_transfers tells reports who had an outlet before that date.
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS staff_handovers (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                from_staff_id INT NOT NULL,
+                from_staff_name VARCHAR(255) NULL,
+                to_staff_id INT NOT NULL,
+                to_staff_name VARCHAR(255) NULL,
+                handover_date DATE NOT NULL,
+                outlet_count INT NOT NULL DEFAULT 0,
+                location_count INT NOT NULL DEFAULT 0,
+                open_credit_bills INT NOT NULL DEFAULT 0,
+                open_credit_amount DECIMAL(12, 2) NOT NULL DEFAULT 0,
+                deactivated_from_staff TINYINT(1) NOT NULL DEFAULT 0,
+                remarks TEXT NULL,
+                created_by_type VARCHAR(20) NULL,
+                created_by_id INT NULL,
+                created_by_name VARCHAR(255) NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_staff_handovers_from (from_staff_id),
+                INDEX idx_staff_handovers_to (to_staff_id)
+            );
+        `);
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS staff_outlet_transfers (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                handover_id INT NULL,
+                outlet_id INT NOT NULL,
+                from_staff_id INT NOT NULL,
+                to_staff_id INT NOT NULL,
+                transfer_date DATE NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_outlet_transfers_outlet_date (outlet_id, transfer_date),
+                INDEX idx_outlet_transfers_handover (handover_id)
+            );
+        `);
+        console.log('staff_handovers / staff_outlet_transfers tables verified');
+
         console.log('Database schema verified');
     } finally {
         await connection.end();

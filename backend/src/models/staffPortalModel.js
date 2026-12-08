@@ -569,7 +569,9 @@ class StaffPortalModel {
              LEFT JOIN taken_bills tb ON tb.payment_id = sp.id AND tb.returned_at IS NULL
              LEFT JOIN staff taker_staff ON taker_staff.id = tb.staff_id
              LEFT JOIN delivery_boys taker_boy ON taker_boy.id = tb.delivery_boy_id
-             WHERE ss.staff_id = ? AND sp.payment_mode = 'credit' AND ss.packaging_status = 'delivered'
+             -- Credit is collected by whoever has the outlet now (after an employee handover the
+             -- new employee collects the old one's open credit; the bill keeps its seller).
+             WHERE sc.staff_id = ? AND sp.payment_mode = 'credit' AND ss.packaging_status = 'delivered'
              HAVING credit_remaining > 0 AND sale_balance > 0
              ORDER BY sp.payment_date ASC, sp.id ASC`,
             [staffId]

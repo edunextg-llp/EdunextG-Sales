@@ -41,6 +41,14 @@ function toNumberRows(rows) {
     });
 }
 
+// The outlet's employee on the payment date: after an employee handover, collections before
+// the handover date stay with the employee who had the outlet then (staff_outlet_transfers).
+const OUTLET_STAFF_ON_PAYMENT_DATE = `COALESCE((
+    SELECT t.from_staff_id FROM staff_outlet_transfers t
+    WHERE t.outlet_id = sc.id AND t.transfer_date > sp.payment_date
+    ORDER BY t.transfer_date ASC, t.id ASC LIMIT 1
+), sc.staff_id)`;
+
 class ReportModel {
     static buildDateWhere(alias, startDate, endDate) {
         const clauses = [];
@@ -226,7 +234,7 @@ class ReportModel {
              FROM sale_payments sp
              JOIN staff_sales ss ON ss.id = sp.sale_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
-             LEFT JOIN staff outlet_staff ON outlet_staff.id = sc.staff_id
+             LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} sp.payment_mode IN ('cash', 'upi', 'cheque')${staffFilter.sql}${companyFilter.sql}
              GROUP BY sp.payment_mode
              ORDER BY FIELD(sp.payment_mode, 'cash', 'upi', 'cheque')`,
@@ -310,7 +318,7 @@ class ReportModel {
              LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
              LEFT JOIN staff collector ON collector.id = sp.collector_staff_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
-             LEFT JOIN staff outlet_staff ON outlet_staff.id = sc.staff_id
+             LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              LEFT JOIN delivery_boys db ON db.id = ss.delivery_boy_id
              LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
              LEFT JOIN (
@@ -368,7 +376,7 @@ class ReportModel {
              LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
              LEFT JOIN staff collector ON collector.id = sp.collector_staff_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
-             LEFT JOIN staff outlet_staff ON outlet_staff.id = sc.staff_id
+             LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
              ${companyId ? 'LEFT JOIN companies selected_company ON selected_company.id = ?' : ''}
              LEFT JOIN (
@@ -421,7 +429,7 @@ class ReportModel {
              LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
              LEFT JOIN staff collector ON collector.id = sp.collector_staff_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
-             LEFT JOIN staff outlet_staff ON outlet_staff.id = sc.staff_id
+             LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              LEFT JOIN delivery_boys db ON db.id = ss.delivery_boy_id
              LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
              LEFT JOIN (
@@ -1122,7 +1130,7 @@ class ReportModel {
              FROM sale_payments sp
              JOIN staff_sales ss ON ss.id = sp.sale_id
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
-             LEFT JOIN staff outlet_staff ON outlet_staff.id = sc.staff_id
+             LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} sp.payment_mode IN ('cash', 'upi', 'cheque')${staffFilter.sql}
              GROUP BY collection_date, outlet_staff.id, outlet_staff.name
              ORDER BY collection_date DESC, staff_name ASC`,

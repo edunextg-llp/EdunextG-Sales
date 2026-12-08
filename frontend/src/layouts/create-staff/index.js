@@ -21,6 +21,7 @@ import {
 import {
   Card, Field, Icon, Modal, PageHeader, StatBox, Toggle, TriCheck, btn, fieldClass, initialsOf, td, th,
 } from "components/tw";
+import HandoverModal from "./HandoverModal";
 
 const createEmptyAssignments = () => ({
   Monday: [],
@@ -139,6 +140,8 @@ function CreateStaff() {
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [viewCredentials, setViewCredentials] = useState(null);
   const [showViewPassword, setShowViewPassword] = useState(false);
+  // Employee handover (leaving employee → new employee).
+  const [handoverStaff, setHandoverStaff] = useState(null);
 
   const [formData, setFormData] = useState(createEmptyFormData());
 
@@ -666,6 +669,15 @@ function CreateStaff() {
                           <button type="button" className={`${btn.icon} hover:text-amber-700`} title="Edit" aria-label={`Edit ${staff.name}`} onClick={() => handleEdit(staff)}>
                             <Icon name="edit" className="text-[19px]" />
                           </button>
+                          {staff.staff_category !== "bawarchee_staff" && staff.staff_category !== "operator" && (
+                            <button
+                              type="button" className={`${btn.icon} hover:text-emerald-700`}
+                              title="Hand over outlets & credit to a new employee" aria-label={`Hand over ${staff.name}`}
+                              onClick={() => setHandoverStaff(staff)}
+                            >
+                              <Icon name="swap_horiz" className="text-[19px]" />
+                            </button>
+                          )}
                           <button type="button" className={`${btn.icon} hover:text-blue-700`} title="Update Login ID and Password" aria-label="Update Login ID and Password" onClick={() => openCredentialsModal(staff)}>
                             <Icon name="key" className="text-[19px]" />
                           </button>
@@ -681,6 +693,25 @@ function CreateStaff() {
       </div>
 
       <Footer />
+
+      {handoverStaff && (
+        <HandoverModal
+          staff={handoverStaff}
+          staffList={staffList}
+          onClose={() => setHandoverStaff(null)}
+          onDone={(data) => {
+            setHandoverStaff(null);
+            fetchStaffList(showInactive);
+            const h = data.handover || {};
+            alert(`${data.message || "Handed over."}
+
+Beat areas: ${h.location_count || 0}
+Open credit bills: ${h.open_credit_bills || 0}`
+              + (h.taken_bills_moved ? `
+Taken bills moved: ${h.taken_bills_moved}` : ""));
+          }}
+        />
+      )}
 
       {/* New staff: login shown once */}
       <Modal

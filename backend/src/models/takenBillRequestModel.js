@@ -16,7 +16,10 @@ function fail(code) {
 /** Locks the sale, so requests and reviews for one bill run one at a time. */
 async function lockSale(connection, saleId) {
     const [rows] = await connection.execute(
-        'SELECT id, staff_id, packaging_status FROM staff_sales WHERE id = ? FOR UPDATE',
+        // outlet_staff_id: who has the outlet now; they collect its credit (see staff handover).
+        `SELECT ss.id, ss.staff_id, ss.packaging_status, sc.staff_id AS outlet_staff_id
+         FROM staff_sales ss LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+         WHERE ss.id = ? FOR UPDATE`,
         [saleId]
     );
     return rows[0] || null;
@@ -143,7 +146,8 @@ class TakenBillRequestModel {
             `SELECT dbc.sale_id, SUM(dbc.amount) AS pending_amount
              FROM delivery_boy_collections dbc
              INNER JOIN staff_sales ss ON ss.id = dbc.sale_id
-             WHERE ss.staff_id = ? AND dbc.settled_at IS NULL AND dbc.payment_mode IN ${MONEY_MODES}
+             INNER JOIN staff_counters sc ON sc.id = ss.outlet_id
+             WHERE sc.staff_id = ? AND dbc.settled_at IS NULL AND dbc.payment_mode IN ${MONEY_MODES}
              GROUP BY dbc.sale_id`,
             [staffId]
         );
@@ -199,7 +203,7 @@ class TakenBillRequestModel {
     static async requestTake(staffId, saleId, remarks) {
         return inTransaction(async (connection) => {
             const sale = await lockSale(connection, saleId);
-            if (!sale || Number(sale.staff_id) !== Number(staffId) || sale.packaging_status !== 'delivered') {
+            if (!sale || Number(sale.outlet_staff_id ?? sale.staff_id) !== Number(staffId) || sale.packaging_status !== 'delivered') {
                 throw fail('BILL_NOT_FOUND');
             }
             const openCredits = await getOpenCredits(connection, saleId);

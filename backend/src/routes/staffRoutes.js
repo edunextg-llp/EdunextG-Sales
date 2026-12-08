@@ -24,6 +24,7 @@ import * as pincodeController from '../controllers/pincodeController.js';
 import * as documentAssignments from '../controllers/documentAssignmentController.js';
 import * as takenBillRequests from '../controllers/takenBillRequestController.js';
 import { getCompanyInsights } from '../controllers/companyInsightsController.js';
+import * as staffHandovers from '../controllers/staffHandoverController.js';
 import { requireAnyPermission, requirePermission, requireRole, verifyTokenMiddleware } from '../middlewares/authMiddleware.js';
 
 const upload = multer({
@@ -252,6 +253,10 @@ router.get('/reports/today', verifyTokenMiddleware, requireAnyPermission('dashbo
 router.get('/reports/out-bills', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getOutBillReport);
 router.get('/reports/payments/export', staffController.downloadPaymentDetailsExcel);
 router.get('/outlets-export', staffController.downloadOutletsExcel);
+// Employee handover: a leaving employee's outlets, open credit, beats and companies go to a new one.
+router.get('/handovers', requireRole('admin'), staffHandovers.listHandovers);
+router.get('/:id/handover', requireRole('admin'), staffHandovers.previewHandover);
+router.post('/:id/handover', requireRole('admin'), staffHandovers.createHandover);
 router.get('/outlets-template', staffController.downloadOutletUploadTemplate);
 router.get('/:id', staffController.getStaffFullDetails);
 router.put('/:id', staffController.updateStaff);
