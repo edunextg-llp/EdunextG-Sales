@@ -72,7 +72,13 @@ export function groupLines(mrpLines = []) {
 // go to a lot at the item's MRP.
 export function reconcileLots(mrpLines, total, itemMrp = 0) {
     const target = roundQuantity(Math.max(0, toNumber(total)));
-    const lots = groupLines(mrpLines);
+    // Lines counted without an MRP (e.g. opening stock entered without it) are at the item's
+    // MRP when it is known (Physical Stock, else the DMS purchase), so bills show an MRP.
+    const fallbackMrp = roundMoney(toNumber(itemMrp));
+    const lots = groupLines(fallbackMrp > 0
+        ? (Array.isArray(mrpLines) ? mrpLines : []).map((line) => (
+            toNumber(line?.mrp) > 0 ? line : { ...line, mrp: fallbackMrp }))
+        : mrpLines);
     let extra = roundQuantity(lots.reduce((sum, lot) => sum + lot.pcs, 0) - target);
     for (const lot of lots) {
         if (extra <= 0) break;
