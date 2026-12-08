@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import StaffPortalModel from './staffPortalModel.js';
+import { clearCurrentEmployeeCache } from '../utils/currentEmployee.js';
 
 // Employee handover: when an employee leaves, everything they look after goes to the new
 // employee from the handover date:
@@ -197,6 +198,7 @@ class StaffHandoverModel {
             }
 
             await connection.commit();
+            clearCurrentEmployeeCache();
             return {
                 id: handoverId,
                 from_staff_name: from.name,
@@ -216,6 +218,120 @@ class StaffHandoverModel {
         } finally {
             connection.release();
         }
+    }
+
+    /**
+     * Resigned employees: inactive company staff, with their latest handover (date, remarks,
+     * who took over) and their bills' totals. Bills are the ones they sold (all time):
+     *   bill_count / bill_amount  - not cancelled (bill amount after item cancellations)
+     *   collected_amount          - cash / UPI / cheque received on those bills, split into
+     *                               collected_before (before the handover date) and collected_after
+     *   credit_amount             - credit still open on those bills now (delivered bills)
+     *   credit_at_handover        - open credit when they were handed over
+     */
+    static async listResigned() {
+        const [staffRows] = await db.execute(
+            `SELECT s.id, s.name, s.contact_no,
+                    COALESCE(
+                        (SELECT GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ')
+                         FROM staff_companies map JOIN companies c ON c.id = map.company_id
+                         WHERE map.staff_id = s.id),
+                        primary_company.name
+                    ) AS company_name,
+                    h.id AS handover_id, DATE_FORMAT(h.handover_date, '%Y-%m-%d') AS resign_date,
+                    h.remarks, h.to_staff_id, h.to_staff_name, h.outlet_count,
+                    h.open_credit_amount AS credit_at_handover, h.created_by_name
+             FROM staff s
+             LEFT JOIN companies primary_company ON primary_company.id = s.company_id
+             LEFT JOIN staff_handovers h ON h.id = (
+                 SELECT MAX(last.id) FROM staff_handovers last WHERE last.from_staff_id = s.id
+             )
+             WHERE s.is_active = 0
+               AND COALESCE(s.staff_category, 'company_staff') NOT IN ('bawarchee_staff', 'operator')
+             ORDER BY h.handover_date IS NULL, h.handover_date DESC, s.name ASC`
+        );
+        if (!staffRows.length) return [];
+        const ids = staffRows.map((row) => row.id);
+        const marks = ids.map(() => '?').join(', ');
+
+        const [billRows] = await db.execute(
+            `SELECT ss.staff_id, COUNT(*) AS bill_count,
+                    COALESCE(SUM(GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0), 0)), 0) AS bill_amount
+             FROM staff_sales ss
+             LEFT JOIN (SELECT sale_id, SUM(amount) AS cancelled_amount FROM order_cancellations GROUP BY sale_id) cancelled
+                    ON cancelled.sale_id = ss.id
+             WHERE ss.staff_id IN (${marks}) AND ss.packaging_status <> 'cancelled'
+             GROUP BY ss.staff_id`,
+            ids
+        );
+        const [collectedRows] = await db.execute(
+            `SELECT ss.staff_id,
+                    COALESCE(SUM(sp.amount), 0) AS collected_amount,
+                    COALESCE(SUM(CASE WHEN h.handover_date IS NULL OR sp.payment_date < h.handover_date THEN sp.amount ELSE 0 END), 0) AS collected_before,
+                    COALESCE(SUM(CASE WHEN h.handover_date IS NOT NULL AND sp.payment_date >= h.handover_date THEN sp.amount ELSE 0 END), 0) AS collected_after
+             FROM sale_payments sp
+             JOIN staff_sales ss ON ss.id = sp.sale_id
+             LEFT JOIN staff_handovers h ON h.id = (
+                 SELECT MAX(last.id) FROM staff_handovers last WHERE last.from_staff_id = ss.staff_id
+             )
+             WHERE ss.staff_id IN (${marks}) AND sp.payment_mode IN ('cash', 'upi', 'cheque')
+               AND ss.packaging_status <> 'cancelled'
+             GROUP BY ss.staff_id`,
+            ids
+        );
+        // Open credit per bill: the same rule as the dashboard's Credit (delivered bills).
+        const [creditRows] = await db.execute(
+            `SELECT staff_id, COUNT(*) AS credit_bills, COALESCE(SUM(amount), 0) AS credit_amount FROM (
+                 SELECT ss.staff_id,
+                        LEAST(
+                            GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                            COALESCE(credit.credit_balance, 0)
+                        ) AS amount
+                 FROM staff_sales ss
+                 LEFT JOIN (
+                     SELECT sale_id, SUM(CASE WHEN payment_mode IN ('cash', 'upi', 'cheque') THEN amount ELSE 0 END) AS collection_amount
+                     FROM sale_payments GROUP BY sale_id
+                 ) pay ON pay.sale_id = ss.id
+                 LEFT JOIN (
+                     SELECT cp.sale_id, SUM(GREATEST(cp.amount - COALESCE(repayments.paid_amount, 0), 0)) AS credit_balance
+                     FROM sale_payments cp
+                     LEFT JOIN (
+                         SELECT parent_credit_payment_id, SUM(amount) AS paid_amount FROM sale_payments
+                         WHERE parent_credit_payment_id IS NOT NULL AND payment_mode IN ('cash', 'upi', 'cheque')
+                         GROUP BY parent_credit_payment_id
+                     ) repayments ON repayments.parent_credit_payment_id = cp.id
+                     WHERE cp.payment_mode = 'credit'
+                     GROUP BY cp.sale_id
+                 ) credit ON credit.sale_id = ss.id
+                 LEFT JOIN (SELECT sale_id, SUM(amount) AS cancelled_amount FROM order_cancellations GROUP BY sale_id) cancelled
+                        ON cancelled.sale_id = ss.id
+                 WHERE ss.staff_id IN (${marks}) AND ss.packaging_status = 'delivered'
+             ) bills
+             WHERE amount > 0
+             GROUP BY staff_id`,
+            ids
+        );
+
+        const byStaff = (rows) => new Map(rows.map((row) => [Number(row.staff_id), row]));
+        const bills = byStaff(billRows);
+        const collected = byStaff(collectedRows);
+        const credit = byStaff(creditRows);
+        return staffRows.map((row) => {
+            const b = bills.get(row.id) || {};
+            const c = collected.get(row.id) || {};
+            const cr = credit.get(row.id) || {};
+            return {
+                ...row,
+                credit_at_handover: row.handover_id ? money(row.credit_at_handover) : null,
+                bill_count: Number(b.bill_count) || 0,
+                bill_amount: money(b.bill_amount),
+                collected_amount: money(c.collected_amount),
+                collected_before: money(c.collected_before),
+                collected_after: money(c.collected_after),
+                credit_bills: Number(cr.credit_bills) || 0,
+                credit_amount: money(cr.credit_amount),
+            };
+        });
     }
 
     static async list(limit = 100) {

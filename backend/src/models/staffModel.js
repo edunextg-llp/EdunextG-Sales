@@ -8,6 +8,7 @@ import PaymentModel from './paymentModel.js';
 
 export const OVERDUE_CANCEL_REASON = 'Cancelled due to overdue';
 import { actorNameSql, actorParams } from '../utils/requestContext.js';
+import { withCurrentEmployee } from '../utils/currentEmployee.js';
 
 class StaffModel {
     static async isSaleInSuspense(saleId) {
@@ -1143,7 +1144,8 @@ class StaffModel {
         }
 
         const [rows] = await db.execute(query, params);
-        return rows;
+        // Handed-over outlets: "NEW EMPLOYEE (prev: SELLER)" and current_staff_id.
+        return withCurrentEmployee(rows);
     }
 
     static async getSalesByDate(staffId, date) {
@@ -2002,7 +2004,7 @@ class StaffModel {
                     COALESCE(cpr.remarks_count, CASE WHEN sp.remarks IS NULL OR TRIM(sp.remarks) = '' THEN 0 ELSE 1 END) AS remarks_count,
                     DATE_FORMAT(cpr.latest_remark_date, '%Y-%m-%d') AS latest_remark_date,
                     ss.invoice_number, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id, sc.location_name, sc.contact_number,
-                    s.id AS staff_id, s.name AS staff_name,
+                    s.id AS staff_id, s.name AS staff_name, ss.outlet_id,
                     COALESCE(staff_company.company_names, c.name) AS company_name,
                     COALESCE(staff_company.company_ids, s.company_id) AS company_ids,
                     CASE WHEN tb.id IS NOT NULL THEN 1 ELSE 0 END AS is_taken,
@@ -2062,7 +2064,8 @@ class StaffModel {
              HAVING balance_amount > 0
              ORDER BY sp.payment_date ASC`
         );
-        return rows;
+        // Handed-over outlets: "NEW EMPLOYEE (prev: SELLER)" and current_staff_id.
+        return withCurrentEmployee(rows);
     }
 
     static async searchDeliveredStores(search = '') {

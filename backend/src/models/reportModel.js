@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import { actorNameSql } from '../utils/requestContext.js';
+import { withCurrentEmployee } from '../utils/currentEmployee.js';
 
 const moneyFields = [
     'total_sales',
@@ -828,7 +829,7 @@ class ReportModel {
                     ss.price, bills.amount, ss.packaging_status,
                     DATE_FORMAT(bills.credit_date, '%Y-%m-%d') AS credit_date,
                     DATEDIFF(CURDATE(), bills.credit_date) AS credit_age_days,
-                    s.name AS staff_name,
+                    ss.staff_id, ss.outlet_id, s.name AS staff_name,
                     COALESCE(
                         (SELECT GROUP_CONCAT(DISTINCT c_map.name ORDER BY c_map.name SEPARATOR ', ')
                          FROM staff_companies scm
@@ -847,7 +848,7 @@ class ReportModel {
              LIMIT 5000`,
             params
         );
-        return toNumberRows(rows);
+        return withCurrentEmployee(toNumberRows(rows));
     }
 
     static async getCompanySalesSummary(startDate, endDate, companyId = null, staffId = null) {

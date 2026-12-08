@@ -255,6 +255,7 @@ router.get('/reports/payments/export', staffController.downloadPaymentDetailsExc
 router.get('/outlets-export', staffController.downloadOutletsExcel);
 // Employee handover: a leaving employee's outlets, open credit, beats and companies go to a new one.
 router.get('/handovers', requireRole('admin'), staffHandovers.listHandovers);
+router.get('/resigned', requireRole('admin'), staffHandovers.listResigned);
 router.get('/:id/handover', requireRole('admin'), staffHandovers.previewHandover);
 router.post('/:id/handover', requireRole('admin'), staffHandovers.createHandover);
 router.get('/outlets-template', staffController.downloadOutletUploadTemplate);

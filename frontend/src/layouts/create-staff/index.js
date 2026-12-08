@@ -22,6 +22,7 @@ import {
   Card, Field, Icon, Modal, PageHeader, StatBox, Toggle, TriCheck, btn, fieldClass, initialsOf, td, th,
 } from "components/tw";
 import HandoverModal from "./HandoverModal";
+import ResignedSection from "./ResignedSection";
 
 const createEmptyAssignments = () => ({
   Monday: [],
@@ -142,6 +143,8 @@ function CreateStaff() {
   const [showViewPassword, setShowViewPassword] = useState(false);
   // Employee handover (leaving employee → new employee).
   const [handoverStaff, setHandoverStaff] = useState(null);
+  const [resignedRefresh, setResignedRefresh] = useState(0);
+  const [activeTab, setActiveTab] = useState("employees");
 
   const [formData, setFormData] = useState(createEmptyFormData());
 
@@ -316,6 +319,7 @@ function CreateStaff() {
       const data = await response.json();
       if (response.ok) {
         fetchStaffList(showInactive);
+        setResignedRefresh((n) => n + 1);
       } else {
         alert(data.error || `Failed to ${action} staff.`);
       }
@@ -586,6 +590,22 @@ function CreateStaff() {
           <StatBox label="Bawarchee staff" value={bawarcheeCount} icon="badge" />
         </div>
 
+        <div className="mb-4 flex gap-1 border-b border-slate-200" role="tablist">
+          {[["employees", "Employees", "groups"], ["resigned", "Resigned", "person_off"]].map(([value, label, icon]) => (
+            <button
+              key={value} type="button" role="tab" aria-selected={activeTab === value} onClick={() => setActiveTab(value)}
+              className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-[13.5px] font-semibold transition ${activeTab === value
+                ? "border-blue-600 text-blue-700"
+                : "border-transparent text-slate-500 hover:text-slate-800"}`}
+            >
+              <Icon name={icon} className="text-[18px]" />{label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === "resigned" ? (
+          <ResignedSection refreshKey={resignedRefresh} />
+        ) : (
         <Card>
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3">
             <div className="relative w-full max-w-xs">
@@ -690,6 +710,7 @@ function CreateStaff() {
             </div>
           )}
         </Card>
+        )}
       </div>
 
       <Footer />
@@ -702,6 +723,7 @@ function CreateStaff() {
           onDone={(data) => {
             setHandoverStaff(null);
             fetchStaffList(showInactive);
+            setResignedRefresh((n) => n + 1);
             const h = data.handover || {};
             alert(`${data.message || "Handed over."}
 

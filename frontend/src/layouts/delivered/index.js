@@ -160,10 +160,10 @@ function Delivered() {
     const staff = new Map();
 
     cancelledSalesData.forEach((row) => {
-      if (!row.staff_id) return;
+      if (!(row.current_staff_id ?? row.staff_id)) return;
       if (selectedCompanyId && !getCompanyIds(row).includes(Number(selectedCompanyId))) return;
-      if (!staff.has(row.staff_id)) {
-        staff.set(row.staff_id, row.staff_name || `Staff ${row.staff_id}`);
+      if (!staff.has((row.current_staff_id ?? row.staff_id))) {
+        staff.set((row.current_staff_id ?? row.staff_id), row.current_staff_name || row.staff_name || `Staff ${(row.current_staff_id ?? row.staff_id)}`);
       }
     });
 
@@ -179,7 +179,7 @@ function Delivered() {
 
   const areaOptions = useMemo(() => [...new Set(cancelledSalesData
     .filter((row) => !selectedCompanyId || getCompanyIds(row).includes(Number(selectedCompanyId)))
-    .filter((row) => !selectedStaffId || Number(row.staff_id) === Number(selectedStaffId))
+    .filter((row) => !selectedStaffId || Number((row.current_staff_id ?? row.staff_id)) === Number(selectedStaffId))
     .map((row) => row.location_name)
     .filter(Boolean))].sort(), [cancelledSalesData, selectedCompanyId, selectedStaffId]);
 
@@ -240,7 +240,7 @@ function Delivered() {
     if (selectedCompanyId && !getCompanyIds(row).includes(Number(selectedCompanyId))) {
       return false;
     }
-    if (selectedStaffId && Number(row.staff_id) !== Number(selectedStaffId)) {
+    if (selectedStaffId && Number((row.current_staff_id ?? row.staff_id)) !== Number(selectedStaffId)) {
       return false;
     }
     if (selectedArea && row.location_name !== selectedArea) {

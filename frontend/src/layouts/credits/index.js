@@ -190,10 +190,17 @@ function CreditsPage() {
     }
   };
 
+  // Employee handover: the bill's current employee, and the one who sold it before the handover.
+  const currentStaffName = (credit) => credit.current_staff_name || credit.staff_name || "";
+  const previousStaffHtml = (credit) => (credit.previous_staff_name
+    ? `<div style="font-size:10px;font-weight:600;color:#b45309">Prev. employee: ${escapeHtml(credit.previous_staff_name)}</div>`
+    : "");
+  const csvText = (value) => `"${String(value || "").replace(/"/g, '""')}"`;
+
   const groupCreditsByStaff = (creditsList) => {
     const groups = {};
     creditsList.forEach((credit) => {
-      const staffName = credit.staff_name || "Unknown Staff";
+      const staffName = currentStaffName(credit) || "Unknown Staff";
       if (!groups[staffName]) {
         groups[staffName] = [];
       }
@@ -269,12 +276,12 @@ function CreditsPage() {
     const staff = new Map();
 
     credits.forEach((credit) => {
-      if (!credit.staff_id) return;
+      if (!(credit.current_staff_id ?? credit.staff_id)) return;
       if (selectedCompanyId && !getCreditCompanyIds(credit).includes(Number(selectedCompanyId))) {
         return;
       }
-      if (!staff.has(credit.staff_id)) {
-        staff.set(credit.staff_id, credit.staff_name || `Staff ${credit.staff_id}`);
+      if (!staff.has((credit.current_staff_id ?? credit.staff_id))) {
+        staff.set((credit.current_staff_id ?? credit.staff_id), credit.current_staff_name || credit.staff_name || `Staff ${(credit.current_staff_id ?? credit.staff_id)}`);
       }
     });
 
@@ -293,7 +300,7 @@ function CreditsPage() {
       if (selectedCompanyId && !getCreditCompanyIds(credit).includes(Number(selectedCompanyId))) {
         return;
       }
-      if (selectedStaffId && Number(credit.staff_id) !== Number(selectedStaffId)) {
+      if (selectedStaffId && Number((credit.current_staff_id ?? credit.staff_id)) !== Number(selectedStaffId)) {
         return;
       }
       const areaName = String(credit.location_name || "").trim();
@@ -416,7 +423,7 @@ function CreditsPage() {
     if (selectedCompanyId && !getCreditCompanyIds(credit).includes(Number(selectedCompanyId))) {
       return false;
     }
-    if (selectedStaffId && Number(credit.staff_id) !== Number(selectedStaffId)) {
+    if (selectedStaffId && Number((credit.current_staff_id ?? credit.staff_id)) !== Number(selectedStaffId)) {
       return false;
     }
     if (selectedArea && String(credit.location_name || "") !== selectedArea) {
@@ -463,9 +470,9 @@ function CreditsPage() {
   // Who has not uploaded: staff with the most missing invoices first.
   const missingPhotoByStaff = Object.values(
     missingPhotoCredits.reduce((groups, credit) => {
-      const key = String(credit.staff_id ?? credit.staff_name ?? "unknown");
+      const key = String(credit.current_staff_id ?? credit.staff_id ?? credit.staff_name ?? "unknown");
       if (!groups[key]) {
-        groups[key] = { key, staffId: credit.staff_id, name: credit.staff_name || "Unknown staff", count: 0, amount: 0 };
+        groups[key] = { key, staffId: credit.current_staff_id ?? credit.staff_id, name: credit.current_staff_name || credit.staff_name || "Unknown staff", count: 0, amount: 0 };
       }
       groups[key].count += 1;
       groups[key].amount += Number(credit.balance_amount) || 0;
@@ -499,7 +506,7 @@ function CreditsPage() {
           
           <td>${escapeHtml(credit.sticker_number || "N/A")}</td>
           <td>${escapeHtml(credit.invoice_number || "N/A")}</td>
-          <td>${escapeHtml(credit.outlet_name || "N/A")}</td>
+          <td>${escapeHtml(credit.outlet_name || "N/A")}${previousStaffHtml(credit)}</td>
           <td>${escapeHtml(credit.outlet_erp_id || "N/A")}</td>
           <td class="right">Rs. ${Number(credit.balance_amount || 0).toFixed(2)}</td>
           <td>${escapeHtml(formatDate(credit.sale_date))}</td>
@@ -605,7 +612,7 @@ function CreditsPage() {
                 <td>${index + 1}</td>
                 <td>${escapeHtml(credit.sticker_number || "N/A")}</td>
                 <td>${escapeHtml(credit.invoice_number || "N/A")}</td>
-                <td>${escapeHtml(credit.outlet_name || "N/A")}</td>
+                <td>${escapeHtml(credit.outlet_name || "N/A")}${previousStaffHtml(credit)}</td>
                 <td>${escapeHtml(credit.contact_number || "N/A")}</td>
                 <td>${escapeHtml(formatDate(credit.sale_date))}</td>
                 <td>${escapeHtml(calcDueDate(credit.sale_date, credit.credit_days))}</td>
@@ -726,7 +733,7 @@ function CreditsPage() {
             <td>${idx + 1}</td>
             <td>${escapeHtml(c.sticker_number || "N/A")}</td>
             <td>${escapeHtml(c.invoice_number || "N/A")}</td>
-            <td>${escapeHtml(c.outlet_name || "N/A")}</td>
+            <td>${escapeHtml(c.outlet_name || "N/A")}${previousStaffHtml(c)}</td>
             <td>${escapeHtml(c.contact_number || "N/A")}</td>
             <td>${escapeHtml(c.outlet_erp_id || "N/A")}</td>
             <td>${escapeHtml(formatDate(c.sale_date))}</td>
@@ -824,9 +831,9 @@ function CreditsPage() {
       filteredCredits.filter(isTomorrowOrMissedCollection)
     );
 
-    let csv = "Sr No,Staff Name,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Status,Outstanding Balance\n";
+    let csv = "Sr No,Staff Name,Previous Employee,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Status,Outstanding Balance\n";
     tomorrowCredits.forEach((c, idx) => {
-      csv += `${idx + 1},"${(c.staff_name || "").replace(/"/g, '""')}",` +
+      csv += `${idx + 1},${csvText(currentStaffName(c))},${csvText(c.previous_staff_name)},` +
         `"${(c.sticker_number || "").replace(/"/g, '""')}",` +
         `"${(c.invoice_number || "").replace(/"/g, '""')}",` +
         `"${(c.outlet_name || "").replace(/"/g, '""')}",` +
@@ -839,7 +846,7 @@ function CreditsPage() {
     });
 
     const total = tomorrowCredits.reduce((sum, c) => sum + (Number(c.balance_amount) || 0), 0);
-    csv += `,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
+    csv += `,,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
 
     downloadCSV("Tomorrow_Missed_Collection_Report.csv", csv);
   };
@@ -873,7 +880,7 @@ function CreditsPage() {
               <td>${idx + 1}</td>
               <td>${escapeHtml(c.sticker_number || "N/A")}</td>
               <td>${escapeHtml(c.invoice_number || "N/A")}</td>
-              <td>${escapeHtml(c.outlet_name || "N/A")}</td>
+              <td>${escapeHtml(c.outlet_name || "N/A")}${previousStaffHtml(c)}</td>
               <td>${escapeHtml(c.contact_number || "N/A")}</td>
               <td>${escapeHtml(c.outlet_erp_id || "N/A")}</td>
               <td>${escapeHtml(formatDate(c.sale_date))}</td>
@@ -969,11 +976,11 @@ function CreditsPage() {
       return diff === 1 || diff === 2;
     });
 
-    next2DaysCredits.sort((a, b) => (a.staff_name || "").localeCompare(b.staff_name || ""));
+    next2DaysCredits.sort((a, b) => currentStaffName(a).localeCompare(currentStaffName(b)));
 
-    let csv = "Sr No,Staff Name,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Outstanding Balance\n";
+    let csv = "Sr No,Staff Name,Previous Employee,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Outstanding Balance\n";
     next2DaysCredits.forEach((c, idx) => {
-      csv += `${idx + 1},"${(c.staff_name || "").replace(/"/g, '""')}",` +
+      csv += `${idx + 1},${csvText(currentStaffName(c))},${csvText(c.previous_staff_name)},` +
         `"${(c.sticker_number || c.bp_sale_id || "").replace(/"/g, '""')}",` +
         `"${(c.invoice_number || "").replace(/"/g, '""')}",` +
         `"${(c.outlet_name || "").replace(/"/g, '""')}",` +
@@ -985,7 +992,7 @@ function CreditsPage() {
     });
 
     const total = next2DaysCredits.reduce((sum, c) => sum + (Number(c.balance_amount) || 0), 0);
-    csv += `,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
+    csv += `,,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
 
     downloadCSV("Next_2_Days_Collection_Report.csv", csv);
   };
@@ -1019,7 +1026,7 @@ function CreditsPage() {
               <td>${idx + 1}</td>
               <td>${escapeHtml(c.sticker_number || c.bp_sale_id || "N/A")}</td>
               <td>${escapeHtml(c.invoice_number || "N/A")}</td>
-              <td>${escapeHtml(c.outlet_name || "N/A")}</td>
+              <td>${escapeHtml(c.outlet_name || "N/A")}${previousStaffHtml(c)}</td>
               <td>${escapeHtml(c.contact_number || "N/A")}</td>
               <td>${escapeHtml(c.outlet_erp_id || "N/A")}</td>
               <td>${escapeHtml(formatDate(c.sale_date))}</td>
@@ -1117,13 +1124,13 @@ function CreditsPage() {
       return diff !== null && diff < 0;
     });
 
-    overdueCredits.sort((a, b) => (a.staff_name || "").localeCompare(b.staff_name || ""));
+    overdueCredits.sort((a, b) => currentStaffName(a).localeCompare(currentStaffName(b)));
 
-    let csv = "Sr No,Staff Name,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Overdue Days,Outstanding Balance\n";
+    let csv = "Sr No,Staff Name,Previous Employee,Sale ID,Invoice No,Outlet Name,Contact Number,ERP ID,Issue Date,Due Date,Overdue Days,Outstanding Balance\n";
     overdueCredits.forEach((c, idx) => {
       const diff = getDiffDays(c.sale_date, c.credit_days);
       const overdueDays = diff ? Math.abs(diff) : 0;
-      csv += `${idx + 1},"${(c.staff_name || "").replace(/"/g, '""')}",` +
+      csv += `${idx + 1},${csvText(currentStaffName(c))},${csvText(c.previous_staff_name)},` +
         `"${(c.sticker_number || "").replace(/"/g, '""')}",` +
         `"${(c.invoice_number || "").replace(/"/g, '""')}",` +
         `"${(c.outlet_name || "").replace(/"/g, '""')}",` +
@@ -1136,7 +1143,7 @@ function CreditsPage() {
     });
 
     const total = overdueCredits.reduce((sum, c) => sum + (Number(c.balance_amount) || 0), 0);
-    csv += `,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
+    csv += `,,,,,,,,,,,Total: Rs. ${total.toFixed(2)}\n`;
 
     downloadCSV("Staff_Wise_Overdue_Report.csv", csv);
   };

@@ -79,3 +79,12 @@ export const listHandovers = async (req, res) => {
         return res.status(500).json({ error: 'Unable to load handovers.' });
     }
 };
+
+export const listResigned = async (req, res) => {
+    try {
+        return res.status(200).json(await StaffHandoverModel.listResigned());
+    } catch (error) {
+        console.error('Error listing resigned staff:', error);
+        return res.status(500).json({ error: 'Unable to load resigned employees.' });
+    }
+};

@@ -352,9 +352,9 @@ function OutBillPage() {
     const staff = new Map();
     credits.forEach((credit) => {
       if (!matchesSaleCompany(credit, companyFilter)) return;
-      if (!credit.staff_id) return;
-      if (!staff.has(credit.staff_id)) {
-        staff.set(credit.staff_id, credit.staff_name || `Staff ${credit.staff_id}`);
+      if (!(credit.current_staff_id ?? credit.staff_id)) return;
+      if (!staff.has((credit.current_staff_id ?? credit.staff_id))) {
+        staff.set((credit.current_staff_id ?? credit.staff_id), credit.current_staff_name || credit.staff_name || `Staff ${(credit.current_staff_id ?? credit.staff_id)}`);
       }
     });
 
@@ -393,7 +393,7 @@ function OutBillPage() {
       return false;
     }
 
-    if (selectedStaffId && Number(credit.staff_id) !== Number(selectedStaffId)) {
+    if (selectedStaffId && Number((credit.current_staff_id ?? credit.staff_id)) !== Number(selectedStaffId)) {
       return false;
     }
 
@@ -487,8 +487,8 @@ function OutBillPage() {
     if (selectedCreditIds.length === 0) return;
     const firstSelected = credits.find((c) => selectedCreditIds.includes(c.id));
     setTakeCollectorType("company_staff");
-    if (firstSelected && firstSelected.staff_id) {
-      setTakeStaffId(String(firstSelected.staff_id));
+    if (firstSelected && (firstSelected.current_staff_id ?? firstSelected.staff_id)) {
+      setTakeStaffId(String(firstSelected.current_staff_id ?? firstSelected.staff_id));
     } else {
       setTakeStaffId("");
     }

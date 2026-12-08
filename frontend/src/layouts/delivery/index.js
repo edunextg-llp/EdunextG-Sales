@@ -442,9 +442,9 @@ function Delivery() {
   const staffOptions = useMemo(() => {
     const staff = new Map();
     salesData.forEach((row) => {
-      if (!row.staff_id) return;
-      if (!staff.has(row.staff_id)) {
-        staff.set(row.staff_id, row.staff_name || `Staff ${row.staff_id}`);
+      if (!(row.current_staff_id ?? row.staff_id)) return;
+      if (!staff.has((row.current_staff_id ?? row.staff_id))) {
+        staff.set((row.current_staff_id ?? row.staff_id), row.current_staff_name || row.staff_name || `Staff ${(row.current_staff_id ?? row.staff_id)}`);
       }
     });
     return [...staff.entries()]
@@ -501,7 +501,7 @@ function Delivery() {
       return false;
     }
 
-    if (logStaffId && Number(row.staff_id) !== Number(logStaffId)) {
+    if (logStaffId && Number((row.current_staff_id ?? row.staff_id)) !== Number(logStaffId)) {
       return false;
     }
 
