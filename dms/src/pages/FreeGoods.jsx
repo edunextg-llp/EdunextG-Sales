@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { MdAdd, MdCheck, MdEdit, MdSearch } from "react-icons/md";
+import { MdAdd, MdCheck, MdEdit, MdRefresh, MdSearch } from "react-icons/md";
 import { apiFetch } from "../auth";
 import { CompanyPicker, EditDialog, Field, PageHeader, readJson, useCompanies, useFlash } from "../components/ui";
 import ItemPicker from "../components/purchase/ItemPicker";
@@ -9,8 +9,10 @@ import { showDate } from "../utils/purchaseCalc";
 // (requisitions, web and app) and bills (Add Sales) the free pieces come as their own line
 // at price 0, for every full "buy" qty (100 -> 30, 250 -> 60).
 
+const todayIst = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
 const emptyForm = () => ({
-  validFrom: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
+  validFrom: todayIst(),
   validTo: "",
   productErpId: "",
   sameItem: true,
@@ -33,6 +35,9 @@ const fromScheme = (s) => ({
   freeQty: String(s.free_qty),
   note: s.note || "",
 });
+
+// Renew an expired scheme: same item and quantities, new dates from today (end date to choose).
+const renewForm = (s) => ({ ...fromScheme(s), validFrom: todayIst(), validTo: "" });
 
 const validate = (f) => {
   const sameDates = f.originalRange?.from === f.validFrom && f.originalRange?.to === f.validTo;
@@ -156,7 +161,8 @@ export default function FreeGoods() {
   const [form, setForm] = useState(emptyForm());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [editing, setEditing] = useState(null); // { id, form }
+  const [editing, setEditing] = useState(null); // { id, form, renew, wasActive, startAfterSave }
+  const [pendingEdit, setPendingEdit] = useState(null); // opened once its company is selected
   const [editError, setEditError] = useState("");
   const [editBusy, setEditBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -182,6 +188,32 @@ export default function FreeGoods() {
       });
     return () => request.abort();
   }, [companyId]);
+
+  // Edit / Renew from the "All schemes" list: select the scheme's company first, then open the dialog.
+  useEffect(() => {
+    if (pendingEdit && String(pendingEdit.companyId) === String(companyId)) {
+      setEditing(pendingEdit);
+      setPendingEdit(null);
+    }
+  }, [pendingEdit, companyId]);
+
+  const openEdit = (s, renew = false) => {
+    setEditError("");
+    const next = {
+      id: s.id,
+      companyId: s.company_id,
+      form: renew ? renewForm(s) : fromScheme(s),
+      renew,
+      wasActive: Boolean(s.is_active),
+      startAfterSave: renew,
+    };
+    if (String(s.company_id) === String(companyId)) {
+      setEditing(next);
+    } else {
+      setPendingEdit(next);
+      setCompanyId(String(s.company_id));
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -247,6 +279,11 @@ export default function FreeGoods() {
     e.preventDefault();
     const problem = validate(editing.form);
     if (problem) return setEditError(problem);
+    const today = todayIst();
+    const willStart = editing.startAfterSave && !editing.wasActive;
+    if ((editing.renew || willStart) && editing.form.validTo && editing.form.validTo < today) {
+      return setEditError("End date must be today or later to start the scheme again.");
+    }
     setEditBusy(true);
     setEditError("");
     try {
@@ -257,7 +294,24 @@ export default function FreeGoods() {
       });
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error || "Could not save the scheme.");
-      show(true, body.message || "Saved.");
+      let message = body.message || "Saved.";
+      if (willStart) {
+        const startRes = await apiFetch(`/staff/free-goods/${editing.id}/active`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive: true }),
+        });
+        const startBody = await readJson(startRes);
+        if (!startRes.ok) {
+          // Dates are saved; say why it did not start and keep the dialog closed so the list shows the new dates.
+          show(false, `Dates saved, but the scheme did not start: ${startBody.error || "please start it from the list."}`);
+          setEditing(null);
+          load();
+          return undefined;
+        }
+        message = "Scheme renewed and started.";
+      }
+      show(true, message);
       setEditing(null);
       load();
     } catch (err) {
@@ -418,11 +472,20 @@ export default function FreeGoods() {
                         type="button"
                         className="btn btn-ghost btn-xs btn-square"
                         title="Edit"
-                        disabled={String(s.company_id) !== String(companyId)}
-                        onClick={() => { setEditError(""); setEditing({ id: s.id, form: fromScheme(s) }); }}
+                        onClick={() => openEdit(s)}
                       >
                         <MdEdit size={16} />
                       </button>
+                      {s.status === "expired" && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-primary btn-xs"
+                          title="Give new dates and start this scheme again"
+                          onClick={() => openEdit(s, true)}
+                        >
+                          <MdRefresh size={14} /> Renew
+                        </button>
+                      )}
                       {s.status !== "expired" && <button type="button" className="btn btn-ghost btn-xs" onClick={() => setActive(s, !s.is_active)}>
                         {s.is_active ? "Stop" : (
                           <>
@@ -443,13 +506,37 @@ export default function FreeGoods() {
       </section>
 
       {editing && (
-        <EditDialog title="Edit free goods scheme" subtitle={company?.name} busy={editBusy} error={editError} onClose={() => setEditing(null)} onSubmit={saveEdit}>
+        <EditDialog
+          title={editing.renew ? "Renew expired scheme" : "Edit free goods scheme"}
+          subtitle={company?.name}
+          busy={editBusy}
+          error={editError}
+          onClose={() => setEditing(null)}
+          onSubmit={saveEdit}
+        >
+          {editing.renew && (
+            <p className="mb-3 rounded-box border border-info/30 bg-info/10 px-3 py-2 text-sm">
+              This scheme ended on <b>{showDate(editing.form.originalRange?.to)}</b>. Choose new start and end dates
+              {editing.wasActive ? "; it runs again from the new start date." : " to run it again."}
+            </p>
+          )}
           <SchemeFields
             form={editing.form}
             setForm={(fn) => setEditing((e) => ({ ...e, form: typeof fn === "function" ? fn(e.form) : fn }))}
             pickerItems={pickerItems}
             loading={loadingItems}
           />
+          {!editing.wasActive && (
+            <label className="mt-3 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                checked={editing.startAfterSave}
+                onChange={(e) => setEditing((cur) => ({ ...cur, startAfterSave: e.target.checked }))}
+              />
+              Start the scheme after saving
+            </label>
+          )}
         </EditDialog>
       )}
       {flashNode}

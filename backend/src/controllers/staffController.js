@@ -904,13 +904,23 @@ export const addCounter = async (req, res) => {
                     return res.status(400).json({ error: whatsappValidation.error });
                 }
 
-                const outletErpId = String(counter.outletErpId || '').trim();
+                let outletErpId = String(counter.outletErpId || '').trim();
                 const outletName = String(counter.outletName || '').trim();
                 const address = String(counter.address || '').trim();
                 const googleLocationValidation = validateGoogleMapsLocation(
                     counter.googleLocation,
                     `Counter ${i + 1} Google Location`
                 );
+                // Copied outlet (source ERP + company code): if that ID is already used, add 2, 3 ...
+                if (outletErpId && Number.parseInt(counter.copiedFromOutletId, 10) > 0) {
+                    const base = outletErpId;
+                    for (let n = 2; n < 1000; n += 1) {
+                        const used = erpIds.has(outletErpId.toLowerCase()) || await StaffModel.findCounterByErpId(outletErpId);
+                        if (!used) break;
+                        const suffix = String(n);
+                        outletErpId = `${base.slice(0, 50 - suffix.length)}${suffix}`;
+                    }
+                }
                 const normalizedErpId = outletErpId.toLowerCase();
 
                 if (!outletErpId) {
@@ -920,11 +930,19 @@ export const addCounter = async (req, res) => {
                     return res.status(400).json({ error: `Counter ${i + 1} outlet name is required.` });
                 }
 
+                // An outlet copied from another person's outlet that has no Google Location may be
+                // saved without one (verified against the source outlet, not trusted from the form).
+                let googleLocation = googleLocationValidation.value || null;
                 if (!googleLocationValidation.valid) {
-                    return res.status(400).json({ error: googleLocationValidation.error });
+                    const emptyLocation = !String(counter.googleLocation || '').trim();
+                    const sourceId = Number.parseInt(counter.copiedFromOutletId, 10);
+                    const source = emptyLocation && sourceId > 0 ? await StaffModel.getCounterById(sourceId) : null;
+                    // Same rule as the form: a source with no usable short link counts as "no location".
+                    if (!source || validateGoogleMapsLocation(source.google_location).valid) {
+                        return res.status(400).json({ error: googleLocationValidation.error });
+                    }
+                    googleLocation = null;
                 }
-
-                const googleLocation = googleLocationValidation.value;
 
                 const hasGst = Boolean(counter.hasGst);
                 const gstNumber = counter.gstNumber
@@ -4001,12 +4019,16 @@ export const editCounter = async (req, res) => {
         }
 
         const googleLocationValidation = validateGoogleMapsLocation(googleLocation);
+        // Outlets saved without a Google Location (copied from one that had none) can be edited
+        // without adding one; once an outlet has a location it stays required.
+        const keepWithoutLocation = !String(googleLocation || '').trim()
+            && !String(existingCounter.google_location || '').trim();
 
-        if (!googleLocationValidation.valid) {
+        if (!googleLocationValidation.valid && !keepWithoutLocation) {
             return res.status(400).json({ error: googleLocationValidation.error });
         }
 
-        const normalizedGoogleLocation = googleLocationValidation.value;
+        const normalizedGoogleLocation = keepWithoutLocation ? null : googleLocationValidation.value;
         const outletHasGst = Boolean(hasGst);
         const normalizedGstNumber = gstNumber
             ? String(gstNumber).trim().toUpperCase()

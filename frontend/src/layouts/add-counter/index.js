@@ -32,6 +32,35 @@ const parseWeeklySchedule = (value) => {
   } catch { return createWeeklySchedule(); }
 };
 
+// Copied outlet ERP ID = source ERP ID + company code.
+// Code = first 4 letters of the company name (EVEREST -> EVER). When another company starts with the
+// same 4 letters, the one with an extra part adds its first 2 letters: EVEREST (NEEVAN) -> EVERNE.
+const alnumUpper = (value) => String(value || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+  .replace(/[^a-z0-9]/gi, "").toUpperCase();
+const companyNameParts = (name) => {
+  const text = String(name || "").trim();
+  const bracket = text.match(/\(([^)]*)\)/);
+  const main = text.split("(")[0].trim();
+  const extra = bracket ? bracket[1] : main.split(/\s+/).slice(1).join("");
+  return { base: alnumUpper(main.split(/\s+/)[0] || main).slice(0, 4), extra: alnumUpper(extra) };
+};
+const companyErpCode = (name, allCompanyNames = []) => {
+  const { base, extra } = companyNameParts(name);
+  if (!base) return "COPY";
+  const own = alnumUpper(name);
+  const shared = allCompanyNames.some((other) => alnumUpper(other) !== own && companyNameParts(other).base === base);
+  return shared && extra ? `${base}${extra.slice(0, 2)}` : base;
+};
+// First free ID: ERP, then ERP2, ERP3 ... (kept within the 50-character column).
+const nextFreeErpId = (baseId, taken) => {
+  for (let n = 1; n < 1000; n += 1) {
+    const suffix = n === 1 ? "" : String(n);
+    const candidate = `${baseId.slice(0, 50 - suffix.length)}${suffix}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return baseId.slice(0, 50);
+};
+
 const createEmptyOutlet = () => ({
   outletErpId: "",
   outletName: "",
@@ -262,8 +291,8 @@ function AddCounter() {
     }
   };
 
+  // Any company, including this one: outlets can be copied from another person of the same company.
   const copySourceCompanies = [...new Set(staffOptions.flatMap(getStaffCompanies))]
-    .filter((company) => normalizeText(company) !== normalizeText(selectedCompanyName))
     .sort((a, b) => a.localeCompare(b));
   const copySourceStaffOptions = staffOptions.filter((staff) => (
     String(staff.id) !== String(selectedStaff?.id) && getStaffCompanies(staff).includes(copySourceCompany)
@@ -295,16 +324,29 @@ function AddCounter() {
 
   const copySelectedOutlet = () => {
     if (outletsToCopy.length === 0 || !selectedStaff || !selectedCompanyName) return;
-    const companyCode = selectedCompanyName.replace(/[^a-z0-9]/gi, "").slice(0, 6).toUpperCase() || "COPY";
-    const timestamp = Date.now().toString(36).toUpperCase();
-    const copiedOutlets = outletsToCopy.map((source, index) => {
-      const sourceId = String(source.outlet_erp_id || "OUTLET").replace(/[^a-z0-9]/gi, "").slice(-20).toUpperCase();
-      const uniquePart = `${timestamp}${index.toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
-      const outletErpId = `${sourceId}-${companyCode}-${uniquePart}`.slice(0, 50);
+    const allCompanyNames = [...new Set([...staffOptions.flatMap(getStaffCompanies), selectedCompanyName])];
+    const companyCode = companyErpCode(selectedCompanyName, allCompanyNames);
+    // IDs already used in this form or saved for this person; the server also adds 2, 3 ... if the
+    // ID is used anywhere else (e.g. the same outlet copied into this company before).
+    const taken = new Set([
+      ...outlets.map((outlet) => String(outlet.outletErpId || "").trim().toLowerCase()),
+      ...savedOutlets.map((outlet) => String(outlet.outlet_erp_id || "").trim().toLowerCase()),
+    ].filter(Boolean));
+    const copiedOutlets = outletsToCopy.map((source) => {
+      const sourceErp = String(source.outlet_erp_id || "").trim() || "OUTLET";
+      const outletErpId = nextFreeErpId(`${sourceErp.slice(0, 50 - companyCode.length)}${companyCode}`, taken);
+      taken.add(outletErpId.toLowerCase());
       const contactNumber = String(source.contact_number || "");
       const whatsappNumber = String(source.whatsapp_number || "");
+      // Copy the Google Location only when the source outlet has a valid one; otherwise leave it
+      // empty and do not ask for it (the server checks the source outlet too).
+      const sourceLocation = formatGoogleMapsLocation(source.google_location || "");
+      const hasSourceLocation = Boolean(sourceLocation) && isValidGoogleMapsShortUrl(sourceLocation);
       return {
         ...createEmptyOutlet(),
+        copiedFromOutletId: source.id,
+        copiedWithoutLocation: !hasSourceLocation,
+        copiedFromName: source.outlet_name || "",
         outletErpId,
         outletName: source.outlet_name || "",
         contactNumber,
@@ -313,7 +355,7 @@ function AddCounter() {
         hasGst: source.has_gst ? "yes" : "no",
         gstNumber: source.has_gst ? (source.gst_number || "") : "",
         address: source.address || "",
-        googleLocation: source.google_location || "",
+        googleLocation: hasSourceLocation ? sourceLocation : "",
         operatingHours: parseWeeklySchedule(source.operating_hours),
       };
     });
@@ -554,11 +596,15 @@ function AddCounter() {
       googleLocation: formatGoogleMapsLocation(outlet.googleLocation),
       priorityNumber: outlet.priorityNumber,
       operatingHours: outlet.operatingHours,
+      copiedFromOutletId: outlet.copiedFromOutletId || null,
+      locationOptional: Boolean(outlet.copiedWithoutLocation),
     }));
     const missingGstNumber = formattedOutlets.some(
       (outlet) => outlet.hasGst && !outlet.gstNumber
     );
-    const missingGoogleLocation = formattedOutlets.some((outlet) => !String(outlet.googleLocation || "").trim());
+    const missingGoogleLocation = formattedOutlets.some(
+      (outlet) => !outlet.locationOptional && !String(outlet.googleLocation || "").trim()
+    );
     const invalidGoogleLocation = formattedOutlets.find(
       (outlet) => outlet.googleLocation && !isValidGoogleMapsShortUrl(outlet.googleLocation)
     );
@@ -609,7 +655,7 @@ function AddCounter() {
         body: JSON.stringify({
           day: routeDay,
           location: selectedLocation,
-          counters: formattedOutlets,
+          counters: formattedOutlets.map(({ locationOptional, ...outlet }) => outlet),
         }),
       });
 
@@ -661,6 +707,7 @@ function AddCounter() {
       gstNumber: outlet.gst_number || "",
       address: outlet.address || "",
       googleLocation: outlet.google_location || "",
+      hadGoogleLocation: Boolean(String(outlet.google_location || "").trim()),
       serialNo: outlet.serial_no != null ? String(outlet.serial_no) : "",
       priorityNumber: outlet.priority_number != null ? String(outlet.priority_number) : "",
       operatingHours: parseWeeklySchedule(outlet.operating_hours),
@@ -705,13 +752,15 @@ function AddCounter() {
       return;
     }
 
-    if (!String(editFormData.googleLocation || "").trim()) {
+    // An outlet saved without a location (copied from one that had none) may stay without one.
+    const locationEmpty = !String(editFormData.googleLocation || "").trim();
+    if (locationEmpty && editFormData.hadGoogleLocation) {
       alert("Please enter Google Location.");
       return;
     }
 
     const formattedGoogleLocation = formatGoogleMapsLocation(editFormData.googleLocation);
-    if (!isValidGoogleMapsShortUrl(formattedGoogleLocation)) {
+    if (!locationEmpty && !isValidGoogleMapsShortUrl(formattedGoogleLocation)) {
       alert("Google Location must be a short link like https://maps.app.goo.gl/T9zxVHUGoiYcBX2s8");
       return;
     }
@@ -941,7 +990,13 @@ function AddCounter() {
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Address</span>
                           <textarea rows={2} className={`${fieldClass} h-auto py-2`} value={outlet.address} onChange={(e) => handleOutletChange(index, "address", e.target.value)} />
                         </label>
-                        <Field label="Google location" width="w-full" hint={GOOGLE_MAPS_HELPER_TEXT}>
+                        <Field
+                          label={outlet.copiedWithoutLocation ? "Google location (optional)" : "Google location"}
+                          width="w-full"
+                          hint={outlet.copiedWithoutLocation
+                            ? `Copied from “${outlet.copiedFromName}”, which has no Google Location. You can leave it empty.`
+                            : GOOGLE_MAPS_HELPER_TEXT}
+                        >
                           <input className={fieldClass} value={outlet.googleLocation} onChange={(e) => handleOutletChange(index, "googleLocation", e.target.value)} onBlur={() => handleOutletGoogleLocationBlur(index)} />
                         </Field>
                       </div>
@@ -1146,7 +1201,7 @@ function AddCounter() {
       >
         <div className="space-y-4">
           <p className="m-0 rounded-xl bg-blue-50 px-3 py-2 text-[12.5px] text-blue-800">
-            Choose a source company, person, and day or location. All outlets in that group will be copied into this form with new ERP IDs for {selectedCompanyName || "the destination company"}.
+            Choose a source company (this one or another), person, and day or location. All outlets in that group are copied into this form with contact numbers, timings, address and Google Location (when the outlet has one). Each copy keeps the outlet's ERP ID with {selectedCompanyName ? `“${companyErpCode(selectedCompanyName, [...staffOptions.flatMap(getStaffCompanies), selectedCompanyName])}”` : "the company code"} added at the end (a number is added if that ID is already used).
           </p>
           <Field label="Source company" width="w-full">
             <select className={fieldClass} value={copySourceCompany} onChange={(event) => {
