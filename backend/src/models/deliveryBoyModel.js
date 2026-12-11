@@ -1,5 +1,6 @@
 import { resolveGoogleMapsCoordinates } from '../utils/googleMapsLocation.js';
 import db from '../config/db.js';
+import { attachAssignedBy } from '../utils/assignedBy.js';
 import StaffModel from './staffModel.js';
 import { actorParams } from '../utils/requestContext.js';
 import bcrypt from 'bcryptjs';
@@ -412,11 +413,12 @@ class DeliveryBoyModel {
              ORDER BY ss.delivery_date DESC, ss.id DESC`,
             params
         );
-        return DeliveryBoyModel.sortByRoutePriority(rows.map((row) => ({
+        const sorted = await DeliveryBoyModel.sortByRoutePriority(rows.map((row) => ({
             ...row,
             latitude: row.latitude == null ? null : Number(row.latitude),
             longitude: row.longitude == null ? null : Number(row.longitude),
         })));
+        return attachAssignedBy(sorted, { deliveryBoyId });
     }
 
     /**

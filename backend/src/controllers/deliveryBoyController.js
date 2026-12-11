@@ -398,6 +398,11 @@ export const getMobileProfile = async (req, res) => {
             company_ids: deliveryBoy.company_ids,
             // 1 star for every extra material reported after delivery.
             stars: await MaterialReportModel.getStars(deliveryBoy.id).catch(() => 0),
+            role: deliveryBoy.role,
+            // 1 when this login has the Packaging permission: the app then shows App > Packaging.
+            can_packaging: await DeliveryBoyModel.getCurrentPermissions(deliveryBoy.id)
+                .then((current) => ((current?.permissions || []).includes('packaging') ? 1 : 0))
+                .catch(() => 0),
         });
     } catch (error) {
         console.error('Error fetching delivery boy mobile profile:', error);

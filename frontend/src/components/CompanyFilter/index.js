@@ -7,16 +7,21 @@ import { Field, fieldClass } from "components/tw";
 
 function CompanyFilter({ rows, value, onChange, id }) {
   const [companyType, setCompanyType] = useState("");
-  const { matches } = useCompanyTypeLookup();
+  const { companies, matches } = useCompanyTypeLookup();
   const allOptions = useMemo(() => getSaleCompanyOptions(rows), [rows]);
+  // Logins limited to some companies (Packaging / Delivery staff) may not get every company's
+  // type. A company missing from that list is kept, so picking a type never empties the list.
+  const knownIds = useMemo(() => new Set(companies.map((c) => String(c.id))), [companies]);
+  const isKnown = (id) => knownIds.has(String(id));
   const options = useMemo(
-    () => allOptions.filter((option) => matches(option, companyType)),
-    [allOptions, companyType, matches]
+    () => allOptions.filter((option) => !isKnown(option.id) || matches(option, companyType)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allOptions, companyType, matches, knownIds]
   );
 
   const handleTypeChange = (type) => {
     setCompanyType(type);
-    if (value && type && !matches(value, type)) onChange("");
+    if (value && type && isKnown(value) && !matches(value, type)) onChange("");
   };
 
   return (

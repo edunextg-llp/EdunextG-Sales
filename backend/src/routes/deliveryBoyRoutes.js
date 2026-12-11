@@ -5,6 +5,7 @@ const router = express.Router();
 import * as deliveryBoyController from '../controllers/deliveryBoyController.js';
 import * as documentAssignments from '../controllers/documentAssignmentController.js';
 import * as materialReports from '../controllers/materialReportController.js';
+import * as mobilePackaging from '../controllers/mobilePackagingController.js';
 import { collectSplitForDeliveryBoy, editSplitForDeliveryBoy } from '../controllers/staffDeliveryController.js';
 import { myPhysicalStockRouter } from './myPhysicalStockRoutes.js';
 import jwt from 'jsonwebtoken';
@@ -47,6 +48,10 @@ router.get('/web/document-assignments', verifyTokenMiddleware, requireRole('deli
 router.put('/web/document-assignments/:id', verifyTokenMiddleware, requireRole('delivery_boy', 'packaging_staff'), useWebDeliveryBoy, documentAssignments.updateDeliveryMine);
 router.get('/mobile/document-assignments/:id/link', verifyDeliveryBoyToken, documentAssignments.fileLinks('delivery_boy'));
 router.get('/mobile/profile', verifyDeliveryBoyToken, deliveryBoyController.getMobileProfile);
+// App > Packaging (logins with the Packaging permission): same data and rules as the web page.
+router.get('/mobile/packaging/sales', verifyDeliveryBoyToken, mobilePackaging.requireMobilePackaging, mobilePackaging.getMobilePackagingSales);
+router.get('/mobile/packaging/packers', verifyDeliveryBoyToken, mobilePackaging.requireMobilePackaging, mobilePackaging.getMobilePackers);
+router.put('/mobile/packaging/sales/:saleId', verifyDeliveryBoyToken, mobilePackaging.requireMobilePackaging, mobilePackaging.updateMobilePackaging);
 // Physical stock counts assigned to this delivery / packaging login (DMS > Assign), in the app.
 // req.user like a web delivery login, so the assignment checks find their own assignments.
 const asDeliveryUser = (req, res, next) => {

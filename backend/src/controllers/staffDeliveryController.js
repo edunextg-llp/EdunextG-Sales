@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import DeliveryBoyModel from '../models/deliveryBoyModel.js';
 import DeliveryCollectionModel from '../models/deliveryCollectionModel.js';
+import { attachAssignedBy } from '../utils/assignedBy.js';
 import { parseMobilePayment, sendMobilePaymentError } from './deliveryBoyController.js';
 
 export async function list(req, res) {
@@ -22,7 +23,7 @@ export async function list(req, res) {
              LIMIT 1000`, [req.staffId]);
         const dues = await DeliveryCollectionModel.getOutstandingSalesForDeliveryBoy(req.staffId, db, true);
         const pending = await DeliveryCollectionModel.getPendingCollectionsForDeliveryBoy(req.staffId, db, true);
-        return res.json({ items, dues: dues.filter((row) => row.collection_source === 'delivery'), pending: pending.filter((row) => row.collection_source === 'delivery') });
+        return res.json({ items: await attachAssignedBy(items, { staffId: req.staffId }), dues: dues.filter((row) => row.collection_source === 'delivery'), pending: pending.filter((row) => row.collection_source === 'delivery') });
     } catch (error) {
         console.error('Staff deliveries:', error);
         return res.status(500).json({ error: 'Unable to load deliveries.' });

@@ -184,6 +184,11 @@ export const enforceManagedUserApiScope = (req, res, next) => {
             || permissions.has('update_payment')
             || permissions.has('create_staff')
             || permissions.has('location_assignments')
+            // Company type filter on the Packaging / Delivery pages.
+            || permissions.has('packaging')
+            || permissions.has('delivery')
+            || permissions.has('delivered')
+            || permissions.has('delivery_report')
         );
     } else if (path.startsWith('/dms-stock')) {
         allowed = dms('item_list')
