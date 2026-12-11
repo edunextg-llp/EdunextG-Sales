@@ -2880,6 +2880,48 @@ export const updateStaffLocations = async (req, res) => {
     }
 };
 
+export const previewAreaTransfer = async (req, res) => {
+    const fromStaffId = Number(req.query.fromStaffId);
+    const area = normalizeAreaName(req.query.area);
+    if (!Number.isInteger(fromStaffId) || fromStaffId <= 0 || !area) {
+        return res.status(400).json({ error: 'Choose the staff member and area.' });
+    }
+    try {
+        return res.json(await StaffModel.previewAreaTransfer({ fromStaffId, areaName: area }));
+    } catch (error) {
+        console.error('Error previewing area transfer:', error);
+        return res.status(500).json({ error: 'Unable to load the area transfer details.' });
+    }
+};
+
+export const transferArea = async (req, res) => {
+    const fromStaffId = Number(req.body?.fromStaffId);
+    const toStaffId = Number(req.body?.toStaffId);
+    const areaName = normalizeAreaName(req.body?.areaName);
+    const day = String(req.body?.day || '').trim();
+    if (!Number.isInteger(fromStaffId) || fromStaffId <= 0 || !Number.isInteger(toStaffId) || toStaffId <= 0 || !areaName) {
+        return res.status(400).json({ error: 'Choose the source, receiving staff member, and area.' });
+    }
+    const allowedDays = [...WEEKDAYS.slice(0, 6), 'CNF'];
+    if (!allowedDays.includes(day)) return res.status(400).json({ error: 'Choose a valid route day.' });
+    try {
+        const moved = await StaffModel.transferArea({ fromStaffId, toStaffId, areaName, day });
+        return res.json({ message: 'Area, outlets, invoices, and credit moved successfully.', ...moved });
+    } catch (error) {
+        const errors = {
+            STAFF_NOT_FOUND: [404, 'Staff member not found.'],
+            TARGET_INACTIVE: [400, 'The receiving staff member is inactive.'],
+            SAME_STAFF: [400, 'Choose two different staff members.'],
+            STAFF_TYPE_MISMATCH: [400, 'Both staff members must have the same staff type.'],
+            COMPANY_MISMATCH: [400, 'Area transfers are allowed only between staff who share a company.'],
+            AREA_NOT_ASSIGNED: [404, 'This area is no longer assigned to the selected staff member.'],
+        };
+        if (errors[error.message]) return res.status(errors[error.message][0]).json({ error: errors[error.message][1] });
+        console.error('Error transferring area:', error);
+        return res.status(500).json({ error: 'Unable to transfer the area. No changes were saved.' });
+    }
+};
+
 export const staffRouteDays = (staff) => (staff.staff_type === 'cnf'
     ? ['CNF']
     : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);

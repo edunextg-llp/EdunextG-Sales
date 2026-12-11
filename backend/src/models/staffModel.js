@@ -7,6 +7,28 @@ import PhysicalStockModel from './physicalStockModel.js';
 import PaymentModel from './paymentModel.js';
 
 export const OVERDUE_CANCEL_REASON = 'Cancelled due to overdue';
+const AREA_OPEN_CREDIT_SQL = `
+    SELECT COUNT(*) AS bill_count, COALESCE(SUM(LEAST(
+        GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)),
+        COALESCE(credit.amount, 0)
+    )), 0) AS amount
+    FROM staff_sales ss
+    JOIN staff_counters sc ON sc.id = ss.outlet_id
+    LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM order_cancellations GROUP BY sale_id) cancelled ON cancelled.sale_id = ss.id
+    LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM sale_payments WHERE payment_mode IN ('cash','upi','cheque') GROUP BY sale_id) paid ON paid.sale_id = ss.id
+    LEFT JOIN (
+        SELECT credit.sale_id, SUM(GREATEST(0, credit.amount - COALESCE(child.paid, 0))) AS amount
+        FROM sale_payments credit
+        LEFT JOIN (
+            SELECT parent_credit_payment_id, SUM(amount) AS paid FROM sale_payments
+            WHERE parent_credit_payment_id IS NOT NULL AND payment_mode IN ('cash','upi','cheque')
+            GROUP BY parent_credit_payment_id
+        ) child ON child.parent_credit_payment_id = credit.id
+        WHERE credit.payment_mode = 'credit' GROUP BY credit.sale_id
+    ) credit ON credit.sale_id = ss.id
+    WHERE sc.staff_id = ? AND UPPER(TRIM(sc.location_name)) = ?
+      AND ss.packaging_status = 'delivered' AND COALESCE(credit.amount, 0) > 0
+    HAVING amount > 0`;
 import { actorNameSql, actorParams } from '../utils/requestContext.js';
 import { withCurrentEmployee } from '../utils/currentEmployee.js';
 
@@ -551,6 +573,90 @@ class StaffModel {
         } finally {
             connection.release();
         }
+    }
+
+    // Transfers one complete area between active staff in the same company.
+    // Outlet rows stay in place (so every sale, payment, and credit reference remains valid).
+    static async transferArea({ fromStaffId, toStaffId, areaName, day }) {
+        const area = normalizeAreaName(areaName);
+        const connection = await db.getConnection();
+        try {
+            await connection.beginTransaction();
+            const [staffRows] = await connection.execute(
+                `SELECT id, name, staff_type, is_active FROM staff
+                 WHERE id IN (?, ?) ORDER BY id FOR UPDATE`,
+                [fromStaffId, toStaffId]
+            );
+            const from = staffRows.find((row) => Number(row.id) === Number(fromStaffId));
+            const to = staffRows.find((row) => Number(row.id) === Number(toStaffId));
+            if (!from || !to) throw new Error('STAFF_NOT_FOUND');
+            if (!to.is_active) throw new Error('TARGET_INACTIVE');
+            if (Number(from.id) === Number(to.id)) throw new Error('SAME_STAFF');
+            if ((from.staff_type || 'distributor') !== (to.staff_type || 'distributor')) throw new Error('STAFF_TYPE_MISMATCH');
+            const [companyRows] = await connection.execute(
+                `SELECT staff_id, company_id FROM staff_companies WHERE staff_id IN (?, ?)
+                 UNION SELECT id AS staff_id, company_id FROM staff WHERE id IN (?, ?) AND company_id IS NOT NULL`,
+                [fromStaffId, toStaffId, fromStaffId, toStaffId]
+            );
+            const companyIdsFor = (staffId) => new Set(companyRows
+                .filter((row) => Number(row.staff_id) === Number(staffId))
+                .map((row) => String(row.company_id)));
+            const fromCompanies = companyIdsFor(fromStaffId);
+            const toCompanies = companyIdsFor(toStaffId);
+            if (![...toCompanies].some((id) => fromCompanies.has(id))) throw new Error('COMPANY_MISMATCH');
+
+            const [outlets] = await connection.execute(
+                `SELECT id FROM staff_counters WHERE staff_id = ? AND UPPER(TRIM(location_name)) = ? FOR UPDATE`,
+                [fromStaffId, area]
+            );
+            const [assignments] = await connection.execute(
+                `SELECT day FROM staff_locations WHERE staff_id = ? AND UPPER(TRIM(location_name)) = ? FOR UPDATE`,
+                [fromStaffId, area]
+            );
+            if (!outlets.length && !assignments.length) throw new Error('AREA_NOT_ASSIGNED');
+
+            const outletIds = outlets.map((outlet) => Number(outlet.id));
+            let billsMoved = 0;
+            if (outletIds.length) {
+                const marks = outletIds.map(() => '?').join(',');
+                const [salesResult] = await connection.execute(`UPDATE staff_sales SET staff_id = ? WHERE outlet_id IN (${marks})`, [toStaffId, ...outletIds]);
+                billsMoved = salesResult.affectedRows;
+                await connection.execute(`UPDATE staff_counters SET staff_id = ?, day = ? WHERE id IN (${marks})`, [toStaffId, day, ...outletIds]);
+            }
+            await connection.execute(
+                `UPDATE staff_counters SET day = ?
+                 WHERE staff_id = ? AND UPPER(TRIM(location_name)) = ?`,
+                [day, toStaffId, area]
+            );
+            // Normalize the receiving staff's schedule to the selected day, retaining all outlets.
+            await connection.execute(
+                'DELETE FROM staff_locations WHERE staff_id IN (?, ?) AND UPPER(TRIM(location_name)) = ?',
+                [fromStaffId, toStaffId, area]
+            );
+            await connection.execute(
+                'INSERT INTO staff_locations (staff_id, day, location_name) VALUES (?, ?, ?)',
+                [toStaffId, day, area]
+            );
+
+            const [creditRows] = await connection.execute(AREA_OPEN_CREDIT_SQL, [toStaffId, area]);
+            await connection.commit();
+            return { outletsMoved: outlets.length, billsMoved, openCreditBills: Number(creditRows[0]?.bill_count) || 0, openCreditAmount: Number(creditRows[0]?.amount) || 0 };
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    static async previewAreaTransfer({ fromStaffId, areaName }) {
+        const area = normalizeAreaName(areaName);
+        const [[outlets]] = await db.execute(
+            `SELECT COUNT(*) AS outlet_count FROM staff_counters WHERE staff_id = ? AND UPPER(TRIM(location_name)) = ?`,
+            [fromStaffId, area]
+        );
+        const [[bills]] = await db.execute(AREA_OPEN_CREDIT_SQL, [fromStaffId, area]);
+        return { outletCount: Number(outlets.outlet_count) || 0, openCreditBills: Number(bills?.bill_count) || 0, openCreditAmount: Number(bills?.amount) || 0 };
     }
 
     static async getAllLocations(staffId) {

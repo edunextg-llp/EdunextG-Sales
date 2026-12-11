@@ -105,6 +105,8 @@ router.post('/areas', verifyTokenMiddleware, requireRole('admin'), staffControll
 router.delete('/areas', verifyTokenMiddleware, requireRole('admin'), staffController.deleteArea);
 router.put('/areas/holiday', verifyTokenMiddleware, requireRole('admin'), staffController.updateAreaHoliday);
 router.get('/areas/export', verifyTokenMiddleware, requireRole('admin'), staffController.exportAreaDirectory);
+router.get('/area-transfers/preview', verifyTokenMiddleware, requireRole('admin'), staffController.previewAreaTransfer);
+router.post('/area-transfers', verifyTokenMiddleware, requireRole('admin'), staffController.transferArea);
 router.get('/routes', verifyTokenMiddleware, requireRole('admin', 'packaging_staff', 'delivery_boy', 'bawarchee_staff'), routeController.getRoutes);
 router.post('/routes', verifyTokenMiddleware, requireRole('admin'), routeController.createRoute);
 router.put('/routes/:id', verifyTokenMiddleware, requireRole('admin'), routeController.updateRoute);

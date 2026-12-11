@@ -31,6 +31,13 @@ function LocationAssignments() {
   const [areasLoading, setAreasLoading] = useState(true);
   const [areasError, setAreasError] = useState("");
   const [outletCounts, setOutletCounts] = useState({});
+  const [transferFrom, setTransferFrom] = useState("");
+  const [transferAreas, setTransferAreas] = useState([]);
+  const [transferArea, setTransferArea] = useState("");
+  const [transferDay, setTransferDay] = useState("");
+  const [transferPreview, setTransferPreview] = useState(null);
+  const [transferLoading, setTransferLoading] = useState(false);
+  const [transferring, setTransferring] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,6 +163,83 @@ function LocationAssignments() {
 
   const days = selectedStaff?.staff_type === "cnf" ? ["CNF"] : routeDays;
 
+  const selectTransferSource = async (staffId) => {
+    setTransferFrom(staffId);
+    setTransferAreas([]);
+    setTransferArea("");
+    setTransferPreview(null);
+    setTransferDay(days[0] || "");
+    if (!staffId) return;
+    setTransferLoading(true);
+    try {
+      const headers = { Authorization: `Bearer ${localStorage.getItem("token")}` };
+      const [detailsResponse, countersResponse] = await Promise.all([
+        fetch(`${API}/staff/${staffId}`, { headers }),
+        fetch(`${API}/staff/${staffId}/all-counters`, { headers }),
+      ]);
+      const [details, counters] = await Promise.all([detailsResponse.json(), countersResponse.json()]);
+      if (!detailsResponse.ok || !countersResponse.ok) throw new Error(details.error || counters.error || "Unable to load the source staff member.");
+      const names = new Set((counters || []).map((outlet) => normalizeAreaName(outlet.location_name)).filter(Boolean));
+      Object.values(details.assignments || {}).flat().forEach((item) => {
+        const name = normalizeAreaName(item.locationName);
+        if (name) names.add(name);
+      });
+      setTransferAreas([...names].sort());
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
+  const selectTransferArea = async (areaName) => {
+    setTransferArea(areaName);
+    setTransferPreview(null);
+    if (!areaName || !transferFrom) return;
+    setTransferLoading(true);
+    try {
+      const params = new URLSearchParams({ fromStaffId: transferFrom, area: areaName });
+      const response = await fetch(`${API}/staff/area-transfers/preview?${params}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to preview this area transfer.");
+      setTransferPreview(data);
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
+  const submitAreaTransfer = async () => {
+    if (!selectedStaff || !transferFrom || !transferArea || !transferDay) return;
+    const source = staff.find((employee) => String(employee.id) === String(transferFrom));
+    const credit = Number(transferPreview?.openCreditAmount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    const prompt = `Move ${transferArea} from ${source?.name || "the selected staff member"} to ${selectedStaff.name}?\n\n${transferPreview?.outletCount || 0} outlets, their invoices and payments, and ${transferPreview?.openCreditBills || 0} outstanding bill(s) (₹${credit}) will move to ${selectedStaff.name}. Nothing will be deleted.`;
+    if (!window.confirm(prompt)) return;
+    setTransferring(true);
+    try {
+      const response = await fetch(`${API}/staff/area-transfers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token")}` },
+        body: JSON.stringify({ fromStaffId: Number(transferFrom), toStaffId: Number(selectedStaff.id), areaName: transferArea, day: transferDay }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to transfer the area.");
+      const responseForStaff = await fetch(`${API}/staff/${selectedStaff.id}`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+      const staffData = await responseForStaff.json();
+      if (responseForStaff.ok) setAssignments({ ...emptyAssignments(), ...(staffData.assignments || {}) });
+      void loadOutletCounts(selectedStaff.id);
+      alert(`${data.outletsMoved} outlet(s) and ${data.billsMoved} invoice(s) moved. Outstanding credit remains attached: ₹${Number(data.openCreditAmount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}. Nothing was deleted.`);
+      setTransferFrom(""); setTransferAreas([]); setTransferArea(""); setTransferPreview(null);
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setTransferring(false);
+    }
+  };
+
   const addLocation = (day) => {
     setAssignments((current) => ({
       ...current,
@@ -279,6 +363,38 @@ function LocationAssignments() {
                 <span className="block text-[12px] text-slate-500">{totalAssigned} area{totalAssigned === 1 ? "" : "s"} across {days.length === 1 ? "CNF" : "the week"}</span>
               </span>
             </div>
+
+            {!isSelfService && (
+              <section className="border-b border-slate-100 bg-blue-50/40 p-5">
+                <h3 className="m-0 mb-1 text-[14px] font-semibold text-slate-900">Move an area from another staff member</h3>
+                <p className="m-0 mb-3 text-[12px] text-slate-600">Transfers the area&apos;s outlets, invoices, payments, and outstanding credit. History stays attached and nothing is deleted.</p>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                  <Field label="From staff" width="w-full">
+                    <select className={fieldClass} value={transferFrom} onChange={(event) => selectTransferSource(event.target.value)} disabled={transferring}>
+                      <option value="">Choose staff</option>
+                      {staff.filter((employee) => String(employee.id) !== String(selectedStaff.id)).map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Area" width="w-full">
+                    <select className={fieldClass} value={transferArea} onChange={(event) => selectTransferArea(event.target.value)} disabled={!transferFrom || transferLoading || transferring}>
+                      <option value="">{transferLoading ? "Loading…" : "Choose area"}</option>
+                      {transferAreas.map((area) => <option key={area} value={area}>{area}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Assign to day" width="w-full">
+                    <select className={fieldClass} value={transferDay} onChange={(event) => setTransferDay(event.target.value)} disabled={transferring}>
+                      {days.map((day) => <option key={day} value={day}>{day}</option>)}
+                    </select>
+                  </Field>
+                  <div className="flex items-end">
+                    <button type="button" className={btn.primary} disabled={!transferPreview || transferLoading || transferring} onClick={submitAreaTransfer}>
+                      <Icon name="swap_horiz" className="text-[18px]" />{transferring ? "Moving…" : "Move Area"}
+                    </button>
+                  </div>
+                </div>
+                {transferPreview && <p className="m-0 mt-2 text-[12px] font-medium text-slate-700">{transferPreview.outletCount} outlet(s) · {transferPreview.openCreditBills} outstanding bill(s) · ₹{Number(transferPreview.openCreditAmount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })} open credit</p>}
+              </section>
+            )}
 
             {/* Day tabs */}
             <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-3 pt-2" role="tablist">
