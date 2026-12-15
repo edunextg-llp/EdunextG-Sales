@@ -170,6 +170,39 @@ export function CollectionSplit({ split }) {
 CollectionSplit.propTypes = { split: PropTypes.object };
 CollectionSplit.defaultProps = { split: null };
 
+// Who collected the money: marketing staff and delivery boys, then each person's amount.
+export function CollectorSplit({ rows }) {
+  const groups = [
+    { type: "company_staff", label: "Marketing staff", cls: "border-blue-200 bg-blue-50 text-blue-800" },
+    { type: "bawarchee_staff", label: "Delivery boys", cls: "border-amber-200 bg-amber-50 text-amber-800" },
+  ].map((group) => {
+    const people = rows.filter((row) => row.collector_type === group.type);
+    return { ...group, people, total: people.reduce((sum, row) => sum + (Number(row.total_amount) || 0), 0) };
+  });
+  return (
+    <div className="grid w-full grid-cols-2 items-start gap-2">
+      {groups.map((group) => (
+        <div key={group.type} className="min-w-0">
+          <div className={`rounded-xl border px-3 py-2 ${group.cls}`}>
+            <div className="text-[11px] font-semibold">{group.label}</div>
+            <div className="text-[13px] font-bold tabular-nums">{rs(group.total)}</div>
+          </div>
+          <div className="mt-1 max-h-40 overflow-y-auto px-1">
+            {group.people.map((row) => (
+              <div key={row.collector_name} className="flex justify-between gap-2 py-0.5 text-[11px] text-slate-600">
+                <span className="truncate" title={row.collector_name}>{row.collector_name}</span>
+                <span className="whitespace-nowrap font-semibold tabular-nums">{rs(row.total_amount)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+CollectorSplit.propTypes = { rows: PropTypes.arrayOf(PropTypes.object) };
+CollectorSplit.defaultProps = { rows: [] };
+
 // ---------------------------------------------------------------------------------------------
 // Charts (Apache ECharts)
 const axisCommon = {

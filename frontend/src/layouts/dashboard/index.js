@@ -30,8 +30,9 @@ import AssignDialog from "./AssignDialog";
 import OutletAnalysis from "./OutletAnalysis";
 import CompanyInsights from "./CompanyInsights";
 import BillRangeDialog from "./BillRangeDialog";
+import { downloadWorkbook } from "utils/downloadSalesExcel";
 import {
-  COMPANY_NAME, MODE_COLORS, Icon as TwIcon, SelectField, DateField, IconAction, Panel, KpiCard, CollectionSplit,
+  COMPANY_NAME, MODE_COLORS, Icon as TwIcon, SelectField, DateField, IconAction, Panel, KpiCard, CollectionSplit, CollectorSplit,
   MonthlySalesChart, PaymentModeDonut, CollectionByPeriodChart, SalesStatusBars,
   WeeklySalesTrend, RankedBars, CreditAgeingChart, ChequeStatusList, BillRangeChart,
 } from "./ui";
@@ -83,8 +84,8 @@ const MAIN_REPORT_SECTIONS = [
   "deliveredCancellationDetails", "deliveredOutstandingDetails", "billRangeSummary", "creditRangeSummary",
 ].join(",");
 const COLLECTION_DATE_SECTIONS = "todayCollection,todayCollectionDetails,todayCollectionEntries,todayCollectionSplit";
-const TOTAL_COLLECTION_SECTIONS = "collectionByMode,staffCollectionByDate";
-const TOTAL_COLLECTION_PRINT_SECTIONS = "collectionByMode,staffCollectionByDate,collectionDetails";
+const TOTAL_COLLECTION_SECTIONS = "collectionByMode,collectionByCollector,staffCollectionByDate";
+const TOTAL_COLLECTION_PRINT_SECTIONS = "collectionByMode,collectionByCollector,staffCollectionByDate,collectionDetails";
 
 const modeLabels = {
   cash: "Cash",
@@ -421,7 +422,7 @@ function buildMarketingStaffCollectionGroups(details) {
     const isBawarchee = row.collector_type === "bawarchee_staff";
 
     outletGroup.collectors.push({
-      collectorType: isBawarchee ? "Bawarchee Staff" : "Company Staff",
+      collectorType: isBawarchee ? "Delivery Boy" : "Marketing Staff",
       collectorName: isBawarchee
         ? row.bawarchee_collector_name || "N/A"
         : row.company_collector_name || marketingName,
@@ -497,6 +498,7 @@ function Dashboard() {
   });
   const [totalCollectionReportData, setTotalCollectionReportData] = useState({
     collectionByMode: [],
+    collectionByCollector: [],
     collectionDetails: [],
     staffCollectionByDate: [],
   });
@@ -659,7 +661,7 @@ function Dashboard() {
 
   const fetchTotalCollectionReport = async (startDate, endDate, staffId = "", withDetails = false) => {
     if (!startDate || !endDate) {
-      return { collectionByMode: [], collectionDetails: [], staffCollectionByDate: [] };
+      return { collectionByMode: [], collectionByCollector: [], collectionDetails: [], staffCollectionByDate: [] };
     }
 
     const params = new URLSearchParams({
@@ -679,6 +681,7 @@ function Dashboard() {
     const data = await response.json();
     return {
       collectionByMode: data.collectionByMode || [],
+      collectionByCollector: data.collectionByCollector || [],
       collectionDetails: data.collectionDetails || [],
       staffCollectionByDate: data.staffCollectionByDate || [],
     };
@@ -782,12 +785,12 @@ function Dashboard() {
 
     const loadTotalCollectionReport = async () => {
       if (!totalCollectionFromDate || !totalCollectionToDate) {
-        setTotalCollectionReportData({ collectionByMode: [], collectionDetails: [], staffCollectionByDate: [] });
+        setTotalCollectionReportData({ collectionByMode: [], collectionByCollector: [], collectionDetails: [], staffCollectionByDate: [] });
         return;
       }
 
       if (totalCollectionFromDate > totalCollectionToDate) {
-        setTotalCollectionReportData({ collectionByMode: [], collectionDetails: [], staffCollectionByDate: [] });
+        setTotalCollectionReportData({ collectionByMode: [], collectionByCollector: [], collectionDetails: [], staffCollectionByDate: [] });
         return;
       }
 
@@ -804,7 +807,7 @@ function Dashboard() {
       } catch (error) {
         console.error("Error fetching total collection report:", error);
         if (!ignore) {
-          setTotalCollectionReportData({ collectionByMode: [], collectionDetails: [], staffCollectionByDate: [] });
+          setTotalCollectionReportData({ collectionByMode: [], collectionByCollector: [], collectionDetails: [], staffCollectionByDate: [] });
         }
       } finally {
         if (!ignore) {
@@ -900,6 +903,8 @@ function Dashboard() {
     const grandTotal = cashTotal + chequeTotal + onlineTotal;
     const amountBoxClass = (value) => `box ${Number(value || 0) > 0 ? "box-active" : ""}`;
     const marketingGroups = buildMarketingStaffCollectionGroups(details);
+    const marketingStaffTotal = marketingGroups.reduce((total, group) => total + group.companyStaffTotal, 0);
+    const deliveryBoyTotal = marketingGroups.reduce((total, group) => total + group.bawarcheeStaffTotal, 0);
 
     const staffBoxesHtml = marketingGroups
       .map(
@@ -946,11 +951,11 @@ function Dashboard() {
                         <td class="right"><strong>Rs. ${outletGroup.total.toFixed(2)}</strong></td>
                       </tr>
                       <tr class="split-total-row">
-                        <td colspan="6">Company Staff Collection</td>
+                        <td colspan="6">Marketing Staff Collection</td>
                         <td class="right">Rs. ${outletGroup.companyStaffTotal.toFixed(2)}</td>
                       </tr>
                       <tr class="split-total-row">
-                        <td colspan="6">Bawarchee Staff Collection</td>
+                        <td colspan="6">Delivery Boy Collection</td>
                         <td class="right">Rs. ${outletGroup.bawarcheeStaffTotal.toFixed(2)}</td>
                       </tr>
                     </tbody>
@@ -963,7 +968,7 @@ function Dashboard() {
           return `
           <section class="staff-card">
             <div class="staff-header">
-              <h2>Company Staff: ${escapeHtml(marketingGroup.marketingName)}</h2>
+              <h2>Marketing Staff: ${escapeHtml(marketingGroup.marketingName)}</h2>
               <span>${marketingGroup.outlets.size} outlet${marketingGroup.outlets.size === 1 ? "" : "s"}</span>
             </div>
             <div class="totals staff-totals">
@@ -973,8 +978,8 @@ function Dashboard() {
               <div class="${amountBoxClass(marketingGroup.total)}"><div class="label">Total</div><div class="value">Rs. ${marketingGroup.total.toFixed(2)}</div></div>
             </div>
             <div class="split-summary">
-              <span>Company Staff: Rs. ${marketingGroup.companyStaffTotal.toFixed(2)}</span>
-              <span>Bawarchee Staff: Rs. ${marketingGroup.bawarcheeStaffTotal.toFixed(2)}</span>
+              <span>Marketing Staff: Rs. ${marketingGroup.companyStaffTotal.toFixed(2)}</span>
+              <span>Delivery Boys: Rs. ${marketingGroup.bawarcheeStaffTotal.toFixed(2)}</span>
               <span><strong>Combined Total: Rs. ${marketingGroup.total.toFixed(2)}</strong></span>
             </div>
             ${outletsHtml}
@@ -1020,7 +1025,7 @@ function Dashboard() {
         </head>
         <body>
           <h1>Collection Report</h1>
-          <div class="sub">Period: ${escapeHtml(periodLabel)} | Grouped by company staff (marketing person), with bawarchee staff collector breakdown per outlet</div>
+          <div class="sub">Period: ${escapeHtml(periodLabel)} | Grouped by marketing staff, showing who collected at each outlet</div>
           ${details.length > 0
         ? staffBoxesHtml
         : `<div class="empty">No collection found for this period.</div>`
@@ -1030,6 +1035,8 @@ function Dashboard() {
             <div class="${amountBoxClass(chequeTotal)}"><div class="label">Total Cheque</div><div class="value">Rs. ${chequeTotal.toFixed(2)}</div></div>
             <div class="${amountBoxClass(onlineTotal)}"><div class="label">Total Online</div><div class="value">Rs. ${onlineTotal.toFixed(2)}</div></div>
             <div class="${amountBoxClass(grandTotal)}"><div class="label">Grand Total</div><div class="value">Rs. ${grandTotal.toFixed(2)}</div></div>
+            <div class="${amountBoxClass(marketingStaffTotal)}"><div class="label">Collected by Marketing Staff</div><div class="value">Rs. ${marketingStaffTotal.toFixed(2)}</div></div>
+            <div class="${amountBoxClass(deliveryBoyTotal)}"><div class="label">Collected by Delivery Boys</div><div class="value">Rs. ${deliveryBoyTotal.toFixed(2)}</div></div>
           </div>
         </body>
       </html>
@@ -1270,6 +1277,150 @@ function Dashboard() {
     }
   };
 
+  const [salesExcelLoading, setSalesExcelLoading] = useState(false);
+
+  // Monthly Sales > Excel: every bill (date, employee, outlet, ERP id, invoice, amount) plus outlet-wise totals.
+  const handleDownloadMonthlySalesExcel = async () => {
+    if (!salesChartFromDate || !salesChartToDate || salesChartFromDate > salesChartToDate) {
+      alert("Please choose a valid from and to date.");
+      return;
+    }
+    setSalesExcelLoading(true);
+    try {
+      const params = new URLSearchParams({ startDate: salesChartFromDate, endDate: salesChartToDate });
+      if (selectedSalesStaffId) params.set("staffId", selectedSalesStaffId);
+      if (selectedSalesCompanyId) params.set("companyId", selectedSalesCompanyId);
+      const response = await fetch(`${API}/staff/reports/sales-bills?${params.toString()}`);
+      if (!response.ok) throw new Error("Failed to fetch sales bills.");
+      const bills = await response.json();
+      if (!Array.isArray(bills) || !bills.length) {
+        alert("No sales found for the selected period.");
+        return;
+      }
+
+      const toDmy = (value) => {
+        const date = String(value || "").split(/[T ]/)[0];
+        return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.split("-").reverse().join("-") : date;
+      };
+      const monthLabel = (period) => {
+        const [year, month] = String(period || "").split("-").map(Number);
+        if (!year || !month) return String(period || "");
+        return new Date(year, month - 1, 1).toLocaleString("en-IN", { month: "short", year: "numeric" });
+      };
+      const styleHeader = (sheet) => {
+        const header = sheet.getRow(1);
+        header.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF166534" } };
+      };
+      const styleTotal = (row) => {
+        row.font = { bold: true };
+        row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+      };
+
+      const { default: ExcelJS } = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+
+      // Sheet 1: bill-wise detail
+      const billSheet = workbook.addWorksheet("Sales Bills", { views: [{ state: "frozen", ySplit: 1 }] });
+      billSheet.columns = [
+        { header: "Sl No", key: "sl", width: 8 },
+        { header: "Month", key: "month", width: 12 },
+        { header: "Sale Date", key: "sale_date", width: 13 },
+        { header: "Employee", key: "staff_name", width: 24 },
+        { header: "Outlet Name", key: "outlet_name", width: 36 },
+        { header: "ERP ID", key: "outlet_erp_id", width: 16 },
+        { header: "Area", key: "location_name", width: 22 },
+        { header: "Invoice No", key: "invoice_number", width: 20 },
+        { header: "Status", key: "status", width: 12 },
+        { header: "Bill Amount", key: "price", width: 16 },
+      ];
+      let billTotal = 0;
+      bills.forEach((bill, index) => {
+        const price = Number(bill.price) || 0;
+        billTotal += price;
+        billSheet.addRow({
+          sl: index + 1,
+          month: monthLabel(bill.period),
+          sale_date: toDmy(bill.sale_date),
+          staff_name: bill.staff_name || "",
+          outlet_name: bill.outlet_name || "",
+          outlet_erp_id: String(bill.outlet_erp_id ?? ""),
+          location_name: bill.location_name || "",
+          invoice_number: String(bill.invoice_number ?? ""),
+          status: bill.packaging_status || "",
+          price,
+        });
+      });
+      styleTotal(billSheet.addRow({ invoice_number: `Total (${bills.length} bills)`, price: billTotal }));
+      billSheet.getColumn("outlet_erp_id").numFmt = "@";
+      billSheet.getColumn("invoice_number").numFmt = "@";
+      billSheet.getColumn("price").numFmt = "#,##0.00";
+      styleHeader(billSheet);
+      billSheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: bills.length + 1, column: billSheet.columnCount } };
+
+      // Sheet 2: one row per outlet with its total bill amount
+      const outlets = new Map();
+      bills.forEach((bill) => {
+        const key = String(bill.outlet_id ?? bill.outlet_erp_id ?? bill.outlet_name);
+        const entry = outlets.get(key) || {
+          outlet_name: bill.outlet_name || "",
+          outlet_erp_id: String(bill.outlet_erp_id ?? ""),
+          location_name: bill.location_name || "",
+          staff: new Set(),
+          bills: 0,
+          total: 0,
+          first: bill.sale_date,
+          last: bill.sale_date,
+        };
+        entry.staff.add(bill.staff_name || "");
+        entry.bills += 1;
+        entry.total += Number(bill.price) || 0;
+        if (bill.sale_date < entry.first) entry.first = bill.sale_date;
+        if (bill.sale_date > entry.last) entry.last = bill.sale_date;
+        outlets.set(key, entry);
+      });
+      const outletRows = [...outlets.values()].sort((a, b) => b.total - a.total);
+      const outletSheet = workbook.addWorksheet("Outlet Totals", { views: [{ state: "frozen", ySplit: 1 }] });
+      outletSheet.columns = [
+        { header: "Sl No", key: "sl", width: 8 },
+        { header: "Outlet Name", key: "outlet_name", width: 36 },
+        { header: "ERP ID", key: "outlet_erp_id", width: 16 },
+        { header: "Area", key: "location_name", width: 22 },
+        { header: "Employee", key: "staff", width: 26 },
+        { header: "First Bill", key: "first", width: 13 },
+        { header: "Last Bill", key: "last", width: 13 },
+        { header: "No. of Bills", key: "bills", width: 12 },
+        { header: "Total Bill Amount", key: "total", width: 18 },
+      ];
+      outletRows.forEach((row, index) => {
+        outletSheet.addRow({
+          sl: index + 1,
+          outlet_name: row.outlet_name,
+          outlet_erp_id: row.outlet_erp_id,
+          location_name: row.location_name,
+          staff: [...row.staff].filter(Boolean).join(", "),
+          first: toDmy(row.first),
+          last: toDmy(row.last),
+          bills: row.bills,
+          total: row.total,
+        });
+      });
+      styleTotal(outletSheet.addRow({ outlet_name: `Total (${outletRows.length} outlets)`, bills: bills.length, total: billTotal }));
+      outletSheet.getColumn("outlet_erp_id").numFmt = "@";
+      outletSheet.getColumn("total").numFmt = "#,##0.00";
+      styleHeader(outletSheet);
+      outletSheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: outletRows.length + 1, column: outletSheet.columnCount } };
+
+      const staffPart = selectedSalesStaffId ? selectedSalesStaffName.replace(/[^\w-]+/g, "_") : "All_Staff";
+      await downloadWorkbook(workbook, `Monthly_Sales_${staffPart}_${salesChartFromDate}_to_${salesChartToDate}`);
+    } catch (error) {
+      console.error("Error downloading monthly sales Excel:", error);
+      alert("Unable to download the sales Excel.");
+    } finally {
+      setSalesExcelLoading(false);
+    }
+  };
+
   const monthlySalesDataset = useMemo(
     () => buildMonthlySalesDataset(salesChartMonthlyData, salesChartFromDate, salesChartToDate),
     [salesChartMonthlyData, salesChartFromDate, salesChartToDate]
@@ -1398,6 +1549,11 @@ function Dashboard() {
                     <SelectField label="Staff" value={selectedSalesStaffId} onChange={setSelectedSalesStaffId} options={staffOptions} placeholder="All staff" />
                     <DateField label="From" value={salesChartFromDate} onChange={setSalesChartFromDate} />
                     <DateField label="To" value={salesChartToDate} onChange={setSalesChartToDate} />
+                    <IconAction
+                      icon="download" title="Download sales Excel (bills + outlet totals)" tone="blue"
+                      onClick={handleDownloadMonthlySalesExcel}
+                      disabled={!salesChartFromDate || !salesChartToDate || salesChartFromDate > salesChartToDate || salesExcelLoading}
+                    />
                   </>
                 )}
               >
@@ -1449,7 +1605,10 @@ function Dashboard() {
                   </>
                 )}
               >
-                <div className="px-2 pt-1"><PaymentModeDonut data={collectionModePieData} /></div>
+                <div className="space-y-3 px-2 pt-1">
+                  <CollectorSplit rows={totalCollectionReportData.collectionByCollector} />
+                  <PaymentModeDonut data={collectionModePieData} />
+                </div>
               </Panel>
 
               <Panel

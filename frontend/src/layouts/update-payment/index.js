@@ -191,8 +191,9 @@ function UpdatePayment() {
     collectorName: "",
   });
 
+  // Older delivery boy payments also carry the bill's marketing staff id, so the saved name wins.
   const getCollectorName = (payment) =>
-    payment.collector_staff_name || payment.collector_name || getOutletMarketingStaffName() || "N/A";
+    payment.collector_name || payment.collector_staff_name || getOutletMarketingStaffName() || "N/A";
 
   // Admin -> "Admin"; anyone else -> "Name (Login ID)". Older entries saved before
   // this was tracked have nothing stored and show "Not recorded".
@@ -205,7 +206,9 @@ function UpdatePayment() {
   };
 
   const inferCollectorType = (payment) =>
-    payment.collector_name && !payment.collector_staff_id ? "bawarchee_staff" : "company_staff";
+    payment.collector_name && payment.collector_name.trim() !== (payment.collector_staff_name || "").trim()
+      ? "bawarchee_staff"
+      : "company_staff";
 
   const fetchSales = useCallback(async (search = searchQuery) => {
     try {

@@ -629,6 +629,7 @@ async function initDB() {
         JOIN staff_sales ss ON ss.id = sp.sale_id
         SET sp.collector_staff_id = ss.staff_id
         WHERE sp.collector_staff_id IS NULL
+          AND NULLIF(TRIM(sp.collector_name), '') IS NULL -- a name without an id is a delivery boy
     `);
 
     try {

@@ -277,7 +277,7 @@ function InvoiceDetails({ details, embedded = false }) {
                 <td className={`${td} whitespace-nowrap text-right font-bold tabular-nums text-slate-900`}>{formatCurrency(payment.amount)}</td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{formatCurrency(payment.paidSoFar)}</td>
                 <td className={`${td} whitespace-nowrap text-right font-bold tabular-nums ${payment.balanceAfter > 0 ? "text-red-700" : "text-emerald-700"}`}>{formatCurrency(payment.balanceAfter)}</td>
-                <td className={td}>{payment.collector_staff_name || payment.collector_name || "N/A"}</td>
+                <td className={td}>{payment.collector_name || payment.collector_staff_name || "N/A"}</td>
                 <td className={td}>
                   {payment.reference_no
                     ? `${payment.reference_no}${payment.reference_date ? ` (${formatDate(payment.reference_date)})` : ""}`

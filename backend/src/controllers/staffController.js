@@ -3635,6 +3635,32 @@ export const getBillsByRange = async (req, res) => {
     }
 };
 
+// GET /api/staff/reports/sales-bills?startDate&endDate&companyId&staffId
+// Dashboard > Monthly Sales: bill-level rows for the Excel download.
+export const getSalesBillDetails = async (req, res) => {
+    try {
+        const { startDate, endDate, companyId, staffId } = req.query;
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+        if (!datePattern.test(startDate || '') || !datePattern.test(endDate || '')) {
+            return res.status(400).json({ error: 'startDate and endDate must be YYYY-MM-DD' });
+        }
+        const parsedCompanyId = companyId ? Number(companyId) : null;
+        const parsedStaffId = staffId ? Number(staffId) : null;
+        if (companyId && (!Number.isInteger(parsedCompanyId) || parsedCompanyId <= 0)) {
+            return res.status(400).json({ error: 'companyId must be a positive integer' });
+        }
+        if (staffId && (!Number.isInteger(parsedStaffId) || parsedStaffId <= 0)) {
+            return res.status(400).json({ error: 'staffId must be a positive integer' });
+        }
+        const bills = await ReportModel.getSalesBillDetails(startDate, endDate, parsedCompanyId, parsedStaffId);
+        res.set('Cache-Control', 'no-store');
+        res.status(200).json(bills);
+    } catch (error) {
+        console.error('Error fetching sales bill details:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+};
+
 // GET /api/staff/reports/outlets?startDate&endDate&companyId&staffId
 // Dashboard > Outlet Analysis: outlet-wise sales, invoices and growth against the previous period.
 export const getOutletAnalysis = async (req, res) => {

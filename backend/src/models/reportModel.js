@@ -50,6 +50,25 @@ const OUTLET_STAFF_ON_PAYMENT_DATE = `COALESCE((
     ORDER BY t.transfer_date ASC, t.id ASC LIMIT 1
 ), sc.staff_id)`;
 
+// Who collected a payment: a collector name that is not the linked staff member is a delivery
+// boy. Older delivery boy payments also carry the bill's marketing staff id, so that id alone
+// proves nothing. Choosing a company staff collector in Update Payment clears the name.
+// Staff app collections keep the name of whoever had that login then, so after a login changes
+// hands the name no longer matches the staff record but is still marketing staff.
+const STAFF_COLLECTION_JOIN = `LEFT JOIN (
+                 SELECT sale_payment_id, 1 AS by_staff
+                 FROM delivery_boy_collections
+                 WHERE sale_payment_id IS NOT NULL AND staff_id IS NOT NULL
+                 GROUP BY sale_payment_id
+             ) staff_collection ON staff_collection.sale_payment_id = sp.id`;
+const COLLECTOR_TYPE = `CASE
+                        WHEN staff_collection.by_staff = 1
+                             AND TRIM(sp.collector_name) NOT IN (SELECT TRIM(name) FROM delivery_boys WHERE name IS NOT NULL) THEN 'company_staff'
+                        WHEN NULLIF(TRIM(sp.collector_name), '') IS NOT NULL
+                             AND (collector.name IS NULL OR TRIM(collector.name) <> TRIM(sp.collector_name)) THEN 'bawarchee_staff'
+                        ELSE 'company_staff'
+                    END`;
+
 class ReportModel {
     static buildDateWhere(alias, startDate, endDate) {
         const clauses = [];
@@ -244,6 +263,36 @@ class ReportModel {
         return toNumberRows(rows);
     }
 
+    // The same payments as getCollectionByMode, split by the person who collected them.
+    static async getCollectionByCollector(startDate, endDate, staffId = null, companyId = null) {
+        const dateWhere = ReportModel.buildDateWhere('sp.payment_date', startDate, endDate);
+        const staffFilter = ReportModel.buildOutletStaffFilter(staffId);
+        const companyFilter = ReportModel.buildSalesCompanyFilter(companyId);
+        const [rows] = await db.execute(
+            `SELECT collector_type, collector_name,
+                    SUM(CASE WHEN payment_mode = 'cash' THEN amount ELSE 0 END) AS cash_amount,
+                    SUM(CASE WHEN payment_mode = 'upi' THEN amount ELSE 0 END) AS upi_amount,
+                    SUM(CASE WHEN payment_mode = 'cheque' THEN amount ELSE 0 END) AS cheque_amount,
+                    SUM(amount) AS total_amount, COUNT(*) AS count
+             FROM (
+                 SELECT sp.payment_mode, sp.amount, ${COLLECTOR_TYPE} AS collector_type,
+                        COALESCE(NULLIF(TRIM(sp.collector_name), ''), collector.name, outlet_staff.name, sale_staff.name, 'N/A') AS collector_name
+                 FROM sale_payments sp
+                 JOIN staff_sales ss ON ss.id = sp.sale_id
+                 LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
+                 LEFT JOIN staff collector ON collector.id = sp.collector_staff_id
+                 LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+                 LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
+                 ${STAFF_COLLECTION_JOIN}
+                 ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} sp.payment_mode IN ('cash', 'upi', 'cheque')${staffFilter.sql}${companyFilter.sql}
+             ) collected
+             GROUP BY collector_type, collector_name
+             ORDER BY collector_type DESC, total_amount DESC`,
+            [...dateWhere.params, ...staffFilter.params, ...companyFilter.params]
+        );
+        return toNumberRows(rows);
+    }
+
     static async getTodayCollection(startDate, endDate, companyId = null) {
         const dateWhere = ReportModel.buildDateWhere('payment_date', startDate, endDate);
         const companyFilter = ReportModel.buildSalesCompanyFilter(companyId);
@@ -299,13 +348,8 @@ class ReportModel {
                     ss.invoice_number,
                     db.name AS delivery_boy_name,
                     COALESCE(outlet_staff_company.company_names, sale_company.name, 'N/A') AS company_name,
-                    CASE
-                        WHEN sp.collector_name IS NOT NULL
-                             AND TRIM(sp.collector_name) <> ''
-                             AND sp.collector_staff_id IS NULL THEN 'bawarchee_staff'
-                        ELSE 'company_staff'
-                    END AS collector_type,
-                    COALESCE(collector.name, outlet_staff.name, sale_staff.name, 'N/A') AS company_collector_name,
+                    ${COLLECTOR_TYPE} AS collector_type,
+                    COALESCE(NULLIF(TRIM(sp.collector_name), ''), collector.name, outlet_staff.name, sale_staff.name, 'N/A') AS company_collector_name,
                     sp.collector_name AS bawarchee_collector_name,
                     COALESCE(collector.name, sp.collector_name, sale_staff.name, 'N/A') AS staff_name,
                     sale_staff.id AS sale_staff_id,
@@ -321,6 +365,7 @@ class ReportModel {
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
              LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              LEFT JOIN delivery_boys db ON db.id = ss.delivery_boy_id
+             ${STAFF_COLLECTION_JOIN}
              LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
              LEFT JOIN (
                  SELECT sc_map.staff_id,
@@ -332,15 +377,10 @@ class ReportModel {
              ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE sp.payment_date = CURDATE() AND'} sp.payment_mode IN ('cash', 'upi', 'cheque')${companyFilter.sql}
              GROUP BY collection_date, outlet_staff.id, outlet_staff.name, sc.id, sc.outlet_name, sc.outlet_erp_id,
                       ss.id, ss.invoice_number, db.name, outlet_staff_company.company_names, sale_company.name,
-                      sp.collector_staff_id, sp.collector_name,
+                      sp.collector_staff_id, sp.collector_name, staff_collection.by_staff,
                       collector.id, collector.name, sale_staff.id, sale_staff.name
              ORDER BY collection_date DESC, outlet_staff.name ASC, sc.outlet_name ASC,
-                      CASE
-                          WHEN sp.collector_name IS NOT NULL
-                               AND TRIM(sp.collector_name) <> ''
-                               AND sp.collector_staff_id IS NULL THEN 1
-                          ELSE 0
-                      END ASC,
+                      collector_type = 'bawarchee_staff' ASC,
                       ss.invoice_number ASC`,
             [...dateWhere.params, ...companyFilter.params]
         );
@@ -410,13 +450,8 @@ class ReportModel {
                     ss.invoice_number,
                     db.name AS delivery_boy_name,
                     COALESCE(outlet_staff_company.company_names, sale_company.name, 'N/A') AS company_name,
-                    CASE
-                        WHEN sp.collector_name IS NOT NULL
-                             AND TRIM(sp.collector_name) <> ''
-                             AND sp.collector_staff_id IS NULL THEN 'bawarchee_staff'
-                        ELSE 'company_staff'
-                    END AS collector_type,
-                    COALESCE(collector.name, outlet_staff.name, sale_staff.name, 'N/A') AS company_collector_name,
+                    ${COLLECTOR_TYPE} AS collector_type,
+                    COALESCE(NULLIF(TRIM(sp.collector_name), ''), collector.name, outlet_staff.name, sale_staff.name, 'N/A') AS company_collector_name,
                     sp.collector_name AS bawarchee_collector_name,
                     COALESCE(collector.name, sp.collector_name, sale_staff.name, 'N/A') AS staff_name,
                     sale_staff.id AS sale_staff_id,
@@ -432,6 +467,7 @@ class ReportModel {
              LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
              LEFT JOIN staff outlet_staff ON outlet_staff.id = ${OUTLET_STAFF_ON_PAYMENT_DATE}
              LEFT JOIN delivery_boys db ON db.id = ss.delivery_boy_id
+             ${STAFF_COLLECTION_JOIN}
              LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
              LEFT JOIN (
                  SELECT sc_map.staff_id,
@@ -443,15 +479,10 @@ class ReportModel {
              ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} sp.payment_mode IN ('cash', 'upi', 'cheque')${staffFilter.sql}${companyFilter.sql}
              GROUP BY collection_date, outlet_staff.id, outlet_staff.name, sc.id, sc.outlet_name, sc.outlet_erp_id,
                       ss.id, ss.invoice_number, db.name, outlet_staff_company.company_names, sale_company.name,
-                      sp.collector_staff_id, sp.collector_name,
+                      sp.collector_staff_id, sp.collector_name, staff_collection.by_staff,
                       collector.id, collector.name, sale_staff.id, sale_staff.name
              ORDER BY outlet_staff.name ASC, sc.outlet_name ASC,
-                      CASE
-                          WHEN sp.collector_name IS NOT NULL
-                               AND TRIM(sp.collector_name) <> ''
-                               AND sp.collector_staff_id IS NULL THEN 1
-                          ELSE 0
-                      END ASC,
+                      collector_type = 'bawarchee_staff' ASC,
                       ss.invoice_number ASC`,
             [...dateWhere.params, ...staffFilter.params, ...companyFilter.params]
         );
@@ -723,6 +754,26 @@ class ReportModel {
              ${salesWhere.sql}
              GROUP BY DATE_FORMAT(ss.sale_date, '%Y-%m'), ss.staff_id, s.name
              ORDER BY period DESC, s.name ASC`,
+            salesWhere.params
+        );
+        return toNumberRows(rows);
+    }
+
+    // Dashboard > Monthly Sales Excel: every bill in the period with outlet name, ERP id and invoice number.
+    static async getSalesBillDetails(startDate, endDate, companyId = null, staffId = null) {
+        const salesWhere = ReportModel.buildSalesWhere('ss', startDate, endDate, companyId, staffId);
+        const [rows] = await db.execute(
+            `SELECT ss.id AS sale_id,
+                    DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
+                    DATE_FORMAT(ss.sale_date, '%Y-%m') AS period,
+                    ss.invoice_number, ss.price, ss.packaging_status,
+                    ss.staff_id, s.name AS staff_name,
+                    ss.outlet_id, sc.outlet_erp_id, sc.outlet_name, sc.location_name
+             FROM staff_sales ss
+             LEFT JOIN staff s ON s.id = ss.staff_id
+             LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+             ${salesWhere.sql}
+             ORDER BY ss.sale_date ASC, s.name ASC, sc.outlet_name ASC, ss.invoice_number ASC`,
             salesWhere.params
         );
         return toNumberRows(rows);
@@ -1241,6 +1292,7 @@ class ReportModel {
         const jobs = {
             summary: () => ReportModel.getSummary(startDate, endDate, companyId, staffId),
             collectionByMode: () => ReportModel.getCollectionByMode(startDate, endDate, staffId, companyId),
+            collectionByCollector: () => ReportModel.getCollectionByCollector(startDate, endDate, staffId, companyId),
             collectionDetails: () => ReportModel.getCollectionDetails(startDate, endDate, staffId, companyId),
             todayCollection: () => ReportModel.getTodayCollection(startDate, endDate, companyId),
             todayCollectionDetails: () => ReportModel.getTodayCollectionDetails(startDate, endDate, companyId),
