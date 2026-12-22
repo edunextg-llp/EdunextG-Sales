@@ -345,6 +345,11 @@ function PurchaseRequisition() {
   // SIL staff only work today's day and its outlets; the Day field is locked below.
   const selectedCompanyName = companies.find((row) => String(row.id) === String(companyId))?.name;
   const isSilCompany = String(selectedCompanyName || "").trim().toUpperCase() === "SIL";
+  // SALONI requisitions use Retail Price only (the server enforces this too).
+  const isRetailOnly = String(selectedCompanyName || "").trim().toUpperCase() === "SALONI";
+  useEffect(() => {
+    if (isRetailOnly) setPriceType("retail");
+  }, [isRetailOnly]);
   useEffect(() => {
     if (!isStaff || !staffId || !isSilCompany) return;
     const autoDay = sellerType === "cnf" ? "CNF" : new Date().toLocaleDateString("en-US", { weekday: "long" });
@@ -661,9 +666,9 @@ function PurchaseRequisition() {
               </Grid>
               <Grid item xs={6} md={3}>
                 <FormControl fullWidth>
-                  <Select value={priceType} onChange={(e) => setPriceType(e.target.value)} sx={{ height: 44 }}>
+                  <Select value={priceType} onChange={(e) => setPriceType(e.target.value)} disabled={isRetailOnly} sx={{ height: 44 }}>
                     <MenuItem value="retail">Retail Price</MenuItem>
-                    <MenuItem value="wholesale">Wholesale Price</MenuItem>
+                    {!isRetailOnly && <MenuItem value="wholesale">Wholesale Price</MenuItem>}
                   </Select>
                 </FormControl>
               </Grid>

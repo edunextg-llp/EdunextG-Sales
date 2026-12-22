@@ -18,6 +18,9 @@ const indiaWeekday = () => new Intl.DateTimeFormat('en-US', {
 }).format(new Date());
 
 const isSilCompany = (company) => String(company?.name || '').trim().toUpperCase() === 'SIL';
+// SALONI requisitions are billed at Retail Price only (no Wholesale option).
+const RETAIL_ONLY_COMPANIES = new Set(['SALONI']);
+const isRetailOnlyCompany = (company) => RETAIL_ONLY_COMPANIES.has(String(company?.name || '').trim().toUpperCase());
 
 const canApproveBelowTarget = (user) => user?.role === 'admin'
     || user?.permissions?.includes('requisition_target_approval');
@@ -127,10 +130,12 @@ export const create = async (req, res) => {
                 error.statusCode = 400;
                 throw error;
             }
-            const priceType = entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
+            const retailOnly = isRetailOnlyCompany(company);
+            const priceType = !retailOnly && entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
             return taken.map(({ lot, qty }) => {
                 const preferredRate = priceType === 'wholesale' ? Number(lot.wholesale_price) : Number(lot.retail_price);
-                const alternateRate = priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price);
+                // Retail-only companies never fall back to the wholesale price.
+                const alternateRate = retailOnly ? 0 : (priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price));
                 const rate = preferredRate
                     || alternateRate
                     || Number(product.price_per_piece)
