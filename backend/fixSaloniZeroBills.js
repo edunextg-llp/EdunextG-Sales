@@ -1,7 +1,6 @@
 // One-time fix: SALONI bills (staff_sales) saved with rate 0 / amount 0 on some lines.
 // Each such line gets the product's Retail price from the latest SALONI DMS stock
-// (Price per piece, then DP price, when Retail is empty; never Wholesale), and
-// amount = qty x rate. The bill's price and balance go up by the amount added, so
+// (Retail only: never Price per piece, DP or Wholesale), and amount = qty x rate. The bill's price and balance go up by the amount added, so
 // payments already collected are kept.
 //
 //   node fixSaloniZeroBills.js            -> only lists what would change
@@ -29,7 +28,7 @@ try {
 
     // Latest SALONI stock line per product (same rule as the requisition price lookup).
     const [stockRows] = await conn.query(
-        `SELECT LOWER(TRIM(dsi.product_erp_id)) AS erp_key, dsi.retail_price, dsi.price_per_piece, dsi.dp_price
+        `SELECT LOWER(TRIM(dsi.product_erp_id)) AS erp_key, dsi.retail_price
          FROM dms_stock_items dsi
          JOIN dms_stock_imports i ON i.id = dsi.import_id
          JOIN (SELECT LOWER(TRIM(dsi2.product_erp_id)) AS erp_key, MAX(dsi2.id) AS latest_id
@@ -39,10 +38,25 @@ try {
          WHERE i.company_id = ?`,
         [company.id, company.id]
     );
-    const priceOf = new Map(stockRows.map((row) => [
-        row.erp_key,
-        Number(row.retail_price) || Number(row.price_per_piece) || Number(row.dp_price) || 0,
-    ]));
+    // A product code that another company also stocks is left alone: we could not be
+    // sure the bill line is a SALONI item.
+    const [sharedRows] = await conn.query(
+        `SELECT DISTINCT LOWER(TRIM(dsi.product_erp_id)) AS erp_key
+         FROM dms_stock_items dsi JOIN dms_stock_imports i ON i.id = dsi.import_id
+         WHERE i.company_id <> ? AND dsi.product_erp_id IS NOT NULL`,
+        [company.id]
+    );
+    const sharedKeys = new Set(sharedRows.map((row) => row.erp_key));
+    const priceOf = new Map(stockRows
+        .filter((row) => !sharedKeys.has(row.erp_key))
+        .map((row) => [
+            row.erp_key,
+            Number(row.retail_price) || 0,
+        ]));
+    const sharedSaloni = stockRows.filter((row) => sharedKeys.has(row.erp_key)).map((row) => row.erp_key);
+    if (sharedSaloni.length) {
+        console.log(`Skipping ${sharedSaloni.length} SALONI product code(s) also used by another company: ${sharedSaloni.join(', ')}`);
+    }
 
     // Zero lines on active bills that belong to SALONI: the bill came from a SALONI
     // requisition, or its staff member is assigned to SALONI and the product is a SALONI product.
@@ -66,7 +80,7 @@ try {
     for (const line of lines) {
         const key = String(line.product_erp_id || '').trim().toLowerCase();
         if (!priceOf.has(key)) continue; // not a SALONI product
-        const rate = Number(line.rate) > 0 ? Number(line.rate) : priceOf.get(key);
+        const rate = priceOf.get(key);
         if (!(rate > 0)) {
             missing.push(line);
             continue;
@@ -93,7 +107,7 @@ try {
         paid: Number(s.paid_amount), oldBalance: Number(s.balance_amount), newBalance: round2(Number(s.balance_amount) + s.added),
     })));
     if (missing.length) {
-        console.log(`\n${missing.length} line(s) skipped: no Retail / Price per piece / DP price in DMS stock. Update DMS Entry, then run again.`);
+        console.log(`\n${missing.length} line(s) skipped: no Retail price in DMS stock. Update DMS Entry, then run again.`);
         console.table(missing.map((m) => ({ bill: m.invoice_number, product: m.product_erp_id, name: m.product_name, qty: Number(m.qty) })));
     }
 

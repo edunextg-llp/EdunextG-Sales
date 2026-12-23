@@ -134,13 +134,21 @@ export const create = async (req, res) => {
             const priceType = !retailOnly && entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
             return taken.map(({ lot, qty }) => {
                 const preferredRate = priceType === 'wholesale' ? Number(lot.wholesale_price) : Number(lot.retail_price);
-                // Retail-only companies never fall back to the wholesale price.
-                const alternateRate = retailOnly ? 0 : (priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price));
-                const rate = preferredRate
-                    || alternateRate
-                    || Number(product.price_per_piece)
-                    || Number(product.dp_price)
-                    || 0;
+                const alternateRate = priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price);
+                // Retail-only companies (SALONI) bill at the Retail price only: no Wholesale,
+                // Price per piece or DP fallback.
+                const rate = retailOnly
+                    ? (Number(lot.retail_price) || Number(product.retail_price) || 0)
+                    : (preferredRate
+                        || alternateRate
+                        || Number(product.price_per_piece)
+                        || Number(product.dp_price)
+                        || 0);
+                if (rate <= 0 && retailOnly) {
+                    const error = new Error(`Retail price is missing for ${entry.productErpId}. Update the Retail Price in DMS Entry before submitting.`);
+                    error.statusCode = 400;
+                    throw error;
+                }
                 if (rate <= 0) {
                     const error = new Error(`Selling price is missing for ${entry.productErpId}. Update this product in DMS Entry before submitting.`);
                     error.statusCode = 400;
