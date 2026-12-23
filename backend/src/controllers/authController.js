@@ -130,23 +130,28 @@ export const login = async (req, res) => {
         let distributor;
 
         if (admin && await bcrypt.compare(password, admin.password)) {
-            // Admins must confirm a one-time password sent to their email
-            // before any token is issued.
-            let otpSessionId;
-            let otpEmail;
-            try {
-                ({ otpSessionId, email: otpEmail } = await createAdminOtp({ adminId: admin.id, email: admin.email, rememberMe }));
-            } catch (mailError) {
-                console.error('Failed to send admin login OTP:', mailError);
-                return res.status(502).json({ error: 'Could not send the OTP email. Please try again later.' });
-            }
-            return res.status(200).json({
-                otpRequired: true,
-                otpSessionId,
-                email: maskEmail(otpEmail),
-                expiresInSeconds: OTP_TTL_MS / 1000,
-                resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
-            });
+            // TEMP: admin email OTP is switched off for now; admins sign in with password only.
+            // To turn it back on, delete the two lines below and uncomment the OTP block.
+            ({ tokenPayload, user } = adminSession(admin));
+            return sendLoginTokens(res, tokenPayload, user, rememberMe);
+
+            // // Admins must confirm a one-time password sent to their email
+            // // before any token is issued.
+            // let otpSessionId;
+            // let otpEmail;
+            // try {
+            //     ({ otpSessionId, email: otpEmail } = await createAdminOtp({ adminId: admin.id, email: admin.email, rememberMe }));
+            // } catch (mailError) {
+            //     console.error('Failed to send admin login OTP:', mailError);
+            //     return res.status(502).json({ error: 'Could not send the OTP email. Please try again later.' });
+            // }
+            // return res.status(200).json({
+            //     otpRequired: true,
+            //     otpSessionId,
+            //     email: maskEmail(otpEmail),
+            //     expiresInSeconds: OTP_TTL_MS / 1000,
+            //     resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+            // });
         } else {
             const staff = await StaffModel.findByLoginId(identifier);
             const validStaff = staff
