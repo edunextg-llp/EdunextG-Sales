@@ -526,9 +526,10 @@ class DmsStockModel {
                             row.totalPieces,
                             row.totalValue,
                             row.purchasePrice,
-                            row.batchNumber,
-                            row.mfgDate,
-                            row.expiryDate,
+                            // Blank dates must go in as NULL: MySQL rejects '' in a DATE column.
+                            row.batchNumber || null,
+                            row.mfgDate || null,
+                            row.expiryDate || null,
                             row.dpPrice,
                             row.discountPercent,
                             row.gstPercent,
