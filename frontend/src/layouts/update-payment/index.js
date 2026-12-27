@@ -110,6 +110,14 @@ function UpdatePayment() {
   const [collectionCompanyStaffId, setCollectionCompanyStaffId] = useState("");
   const [collectionCompanyId, setCollectionCompanyId] = useState("");
   const [collectionCompanyType, setCollectionCompanyType] = useState("");
+  // Cancellation History download (items / bills cancelled on this page), same filters as above.
+  const [cancelReportDate, setCancelReportDate] = useState(getTodayLocalDate());
+  const [cancelReportEndDate, setCancelReportEndDate] = useState(getTodayLocalDate());
+  const [cancelReportCompanyType, setCancelReportCompanyType] = useState("");
+  const [cancelReportCompanyId, setCancelReportCompanyId] = useState("");
+  const [cancelReportStaffId, setCancelReportStaffId] = useState("");
+  const [cancelReportRows, setCancelReportRows] = useState([]);
+  const [downloadingCancelReport, setDownloadingCancelReport] = useState(false);
   const { matches: companyMatchesType } = useCompanyTypeLookup();
   const [companyOptions, setCompanyOptions] = useState([]);
   const [companyStaff, setCompanyStaff] = useState([]);
@@ -324,6 +332,51 @@ function UpdatePayment() {
   const filteredPaymentDetailRows = paymentDetailRows.filter((row) => (
     !collectionCompanyStaffId || String(row.staff_id) === String(collectionCompanyStaffId)
   ));
+
+  const cancelReportParams = () => {
+    const params = new URLSearchParams();
+    if (cancelReportDate) params.set("startDate", cancelReportDate);
+    if (cancelReportEndDate) params.set("endDate", cancelReportEndDate);
+    if (cancelReportCompanyId) params.set("companyId", cancelReportCompanyId);
+    if (cancelReportStaffId) params.set("staffId", cancelReportStaffId);
+    return params;
+  };
+
+  useEffect(() => {
+    let stale = false;
+    fetch(`${API}/staff/reports/cancellations?${cancelReportParams().toString()}`)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((rows) => { if (!stale) setCancelReportRows(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!stale) setCancelReportRows([]); });
+    return () => { stale = true; };
+  }, [cancelReportDate, cancelReportEndDate, cancelReportCompanyId, cancelReportStaffId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cancelReportStaffOptions = companyStaff.filter((staff) => (
+    cancelReportCompanyId && getStaffCompanyIds(staff).includes(Number(cancelReportCompanyId))
+  ));
+  const cancelReportTotal = cancelReportRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+  const downloadCancelReportExcel = async () => {
+    setDownloadingCancelReport(true);
+    try {
+      const response = await fetch(`${API}/staff/reports/cancellations/export?${cancelReportParams().toString()}`);
+      if (!response.ok) throw new Error("Unable to download cancellation report");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Cancellation_History_${cancelReportDate || "all"}_to_${cancelReportEndDate || "all"}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Cancellation report download failed:", error);
+      alert("Unable to download the cancellation report. Please try again.");
+    } finally {
+      setDownloadingCancelReport(false);
+    }
+  };
 
   const downloadPaymentExcel = async () => {
     const params = new URLSearchParams();
@@ -1451,6 +1504,17 @@ function UpdatePayment() {
     }
   };
 
+  const cancelReportTypedCompanies = companyOptions.filter((company) =>
+    companyMatchesType(company, cancelReportCompanyType)
+  );
+  const handleCancelReportCompanyTypeChange = (type) => {
+    setCancelReportCompanyType(type);
+    if (cancelReportCompanyId && type && !companyMatchesType(cancelReportCompanyId, type)) {
+      setCancelReportCompanyId("");
+      setCancelReportStaffId("");
+    }
+  };
+
   const salesTypedCompanies = companyOptions.filter((company) =>
     companyMatchesType(company, salesCompanyType)
   );
@@ -1544,6 +1608,39 @@ function UpdatePayment() {
               <select className={fieldClass} value={collectionCompanyStaffId} disabled={!collectionCompanyId} onChange={(event) => setCollectionCompanyStaffId(event.target.value)}>
                 <option value="">{collectionCompanyId ? "All company staff" : "Choose company first"}</option>
                 {filteredCompanyStaffOptions.map((staff) => <option key={staff.id} value={String(staff.id)}>{staff.name}</option>)}
+              </select>
+            </Field>
+          </div>
+        </Card>
+
+        {/* Cancellation history download */}
+        <Card className="mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+            <div>
+              <h3 className="m-0 text-[15px] font-semibold text-slate-900">Cancellation History</h3>
+              <p className="m-0 mt-0.5 text-[12.5px] text-slate-500">
+                Download every cancellation with its cancel date, filtered by company and staff.
+                {` ${cancelReportRows.length} cancellation${cancelReportRows.length === 1 ? "" : "s"}, ₹${cancelReportTotal.toFixed(2)}.`}
+              </p>
+            </div>
+            <button type="button" className={btn.outline} onClick={downloadCancelReportExcel} disabled={!cancelReportRows.length || downloadingCancelReport}>
+              <Icon name="download" className="text-[18px] text-red-600" />{downloadingCancelReport ? "Downloading..." : "Download Excel"}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-end gap-3 px-4 py-3">
+            <Field label="From date" width="w-40"><input type="date" className={fieldClass} value={cancelReportDate} onChange={(event) => setCancelReportDate(event.target.value)} /></Field>
+            <Field label="To date" width="w-40"><input type="date" className={fieldClass} value={cancelReportEndDate} min={cancelReportDate || undefined} onChange={(event) => setCancelReportEndDate(event.target.value)} /></Field>
+            {typeSelect("cancel-report-company-type", cancelReportCompanyType, handleCancelReportCompanyTypeChange)}
+            <Field label="Company" width="w-52">
+              <select className={fieldClass} value={cancelReportCompanyId} onChange={(event) => { setCancelReportCompanyId(event.target.value); setCancelReportStaffId(""); }}>
+                <option value="">All companies</option>
+                {cancelReportTypedCompanies.map((company) => <option key={company.id} value={String(company.id)}>{company.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Company staff" width="w-52">
+              <select className={fieldClass} value={cancelReportStaffId} disabled={!cancelReportCompanyId} onChange={(event) => setCancelReportStaffId(event.target.value)}>
+                <option value="">{cancelReportCompanyId ? "All company staff" : "Choose company first"}</option>
+                {cancelReportStaffOptions.map((staff) => <option key={staff.id} value={String(staff.id)}>{staff.name}</option>)}
               </select>
             </Field>
           </div>

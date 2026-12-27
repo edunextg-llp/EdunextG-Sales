@@ -255,6 +255,8 @@ router.get('/reports/payments', staffController.getPaymentDetailsReport);
 router.get('/reports/today', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getTodayReport);
 router.get('/reports/out-bills', verifyTokenMiddleware, requireAnyPermission('dashboard'), staffController.getOutBillReport);
 router.get('/reports/payments/export', staffController.downloadPaymentDetailsExcel);
+router.get('/reports/cancellations', staffController.getCancellationDetailsReport);
+router.get('/reports/cancellations/export', staffController.downloadCancellationDetailsExcel);
 router.get('/outlets-export', staffController.downloadOutletsExcel);
 // Employee handover: a leaving employee's outlets, open credit, beats and companies go to a new one.
 router.get('/handovers', requireRole('admin'), staffHandovers.listHandovers);

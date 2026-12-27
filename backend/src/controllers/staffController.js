@@ -3771,6 +3771,89 @@ export const downloadPaymentDetailsExcel = async (req, res) => {
     }
 };
 
+// Cancellation History (Update Payment): same filters as the Payment Update History.
+function readReportFilters(req, res) {
+    const { startDate, endDate, companyId, staffId } = req.query;
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if ((startDate && !datePattern.test(startDate)) || (endDate && !datePattern.test(endDate))) {
+        res.status(400).json({ error: 'Dates must be YYYY-MM-DD' });
+        return null;
+    }
+    const parsedCompanyId = companyId ? Number(companyId) : null;
+    const parsedStaffId = staffId ? Number(staffId) : null;
+    if (companyId && (!Number.isInteger(parsedCompanyId) || parsedCompanyId <= 0)) {
+        res.status(400).json({ error: 'companyId must be a positive integer' });
+        return null;
+    }
+    if (staffId && (!Number.isInteger(parsedStaffId) || parsedStaffId <= 0)) {
+        res.status(400).json({ error: 'staffId must be a positive integer' });
+        return null;
+    }
+    return { startDate: startDate || null, endDate: endDate || null, companyId: parsedCompanyId, staffId: parsedStaffId };
+}
+
+export const getCancellationDetailsReport = async (req, res) => {
+    try {
+        const filters = readReportFilters(req, res);
+        if (!filters) return undefined;
+        return res.json(await ReportModel.getCancellationDetails(filters.startDate, filters.endDate, filters.staffId, filters.companyId));
+    } catch (error) {
+        console.error('Error fetching cancellation details:', error);
+        return res.status(500).json({ error: 'Unable to load cancellation history' });
+    }
+};
+
+export const downloadCancellationDetailsExcel = async (req, res) => {
+    try {
+        const filters = readReportFilters(req, res);
+        if (!filters) return undefined;
+        const rows = await ReportModel.getCancellationDetails(filters.startDate, filters.endDate, filters.staffId, filters.companyId);
+        const workbook = new ExcelJS.Workbook();
+        const sheet = workbook.addWorksheet('Cancellation History', { views: [{ state: 'frozen', ySplit: 1 }] });
+        sheet.columns = [
+            { header: 'Cancel Date', key: 'cancel_date', width: 13 },
+            { header: 'Time', key: 'cancel_time', width: 8 },
+            { header: 'Company', key: 'company_name', width: 24 },
+            { header: 'Staff', key: 'staff_name', width: 22 },
+            { header: 'Outlet', key: 'outlet_name', width: 28 },
+            { header: 'Outlet ERP ID', key: 'outlet_erp_id', width: 18 },
+            { header: 'Sale ID', key: 'sale_id', width: 10 },
+            { header: 'Invoice Number', key: 'invoice_number', width: 20 },
+            { header: 'Bill Date', key: 'sale_date', width: 12 },
+            { header: 'Cancel Amount', key: 'amount', width: 15 },
+            { header: 'Reason', key: 'reason', width: 24 },
+            { header: 'Remarks', key: 'remarks', width: 30 },
+            { header: 'Cancelled By', key: 'cancelled_by_text', width: 26 },
+            { header: 'Requested By', key: 'requested_by_name', width: 20 },
+            { header: 'Approved By', key: 'approved_by_name', width: 20 },
+        ];
+        rows.forEach((row) => sheet.addRow({
+            ...row,
+            cancelled_by_text: [row.cancelled_by_name, row.cancelled_by_role ? `(${row.cancelled_by_role})` : ''].filter(Boolean).join(' '),
+        }));
+        const totalRow = sheet.addRow({
+            sale_date: 'Total',
+            amount: rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
+        });
+        totalRow.font = { bold: true };
+        sheet.getRow(1).eachCell((cell) => {
+            cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDC2626' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        });
+        sheet.getColumn('amount').numFmt = '₹#,##0.00';
+        sheet.autoFilter = { from: 'A1', to: 'O1' };
+
+        const file = await workbook.xlsx.writeBuffer();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="Cancellation_History_${filters.startDate || 'all'}_to_${filters.endDate || 'all'}.xlsx"`);
+        return res.send(Buffer.from(file));
+    } catch (error) {
+        console.error('Error exporting cancellation details:', error);
+        return res.status(500).json({ error: 'Unable to export cancellation history' });
+    }
+};
+
 export const getTodayReport = async (req, res) => {
     const { date } = req.query;
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)

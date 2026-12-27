@@ -528,6 +528,56 @@ class ReportModel {
         return toNumberRows(rows);
     }
 
+    // Cancelled items / bills logged on Update Payment (order_cancellations), by cancel date,
+    // filtered like the Payment Update History (company of the bill's staff, staff).
+    static async getCancellationDetails(startDate, endDate, staffId = null, companyId = null) {
+        const dateWhere = ReportModel.buildDateWhere('DATE(oc.created_at)', startDate, endDate);
+        const staffFilter = staffId ? { sql: ' AND sale_staff.id = ?', params: [staffId] } : { sql: '', params: [] };
+        const companyFilter = ReportModel.buildSalesCompanyFilter(companyId);
+        const cancelledBy = actorNameSql('oc', 'cancelled_by');
+        const [rows] = await db.execute(
+            `SELECT oc.id AS cancellation_id,
+                    DATE_FORMAT(oc.created_at, '%Y-%m-%d') AS cancel_date,
+                    DATE_FORMAT(oc.created_at, '%H:%i') AS cancel_time,
+                    ss.id AS sale_id,
+                    DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
+                    COALESCE(ss.invoice_number, oc.invoice_number) AS invoice_number,
+                    COALESCE(sc.outlet_name, oc.outlet_name) AS outlet_name,
+                    sc.outlet_erp_id,
+                    sale_staff.id AS staff_id,
+                    sale_staff.name AS staff_name,
+                    COALESCE(staff_company.company_names, sale_company.name, 'N/A') AS company_name,
+                    oc.product_erp_id,
+                    oc.product_name,
+                    COALESCE(oc.product_qty, oc.product_size) AS product_qty,
+                    oc.amount,
+                    ss.price AS bill_amount,
+                    oc.reason,
+                    oc.remarks,
+                    ${cancelledBy.columns},
+                    req.requested_by_name,
+                    req.reviewed_by_name AS approved_by_name
+             FROM order_cancellations oc
+             LEFT JOIN staff_sales ss ON ss.id = oc.sale_id
+             LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+             LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
+             LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
+             LEFT JOIN (
+                 SELECT sc_map.staff_id,
+                        GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ') AS company_names
+                 FROM staff_companies sc_map
+                 INNER JOIN companies c ON c.id = sc_map.company_id
+                 GROUP BY sc_map.staff_id
+             ) staff_company ON staff_company.staff_id = sale_staff.id
+             LEFT JOIN order_cancellation_requests req ON req.id = oc.cancellation_request_id
+             ${cancelledBy.joins}
+             ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} 1 = 1${staffFilter.sql}${companyFilter.sql}
+             ORDER BY oc.created_at DESC, oc.id DESC`,
+            [...dateWhere.params, ...staffFilter.params, ...companyFilter.params]
+        );
+        return toNumberRows(rows);
+    }
+
     static async getMonthlyCollection(startDate, endDate) {
         const dateWhere = ReportModel.buildDateWhere('payment_date', startDate, endDate);
         const [rows] = await db.execute(
