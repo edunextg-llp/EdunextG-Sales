@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { MdAdd, MdDeleteOutline, MdEdit, MdPrint, MdRefresh, MdSearch } from "react-icons/md";
+import { MdAdd, MdCalendarMonth, MdDeleteOutline, MdEdit, MdPrint, MdRefresh, MdSearch } from "react-icons/md";
 import { apiFetch } from "../auth";
 import { CompanyPicker, ConfirmDialog, ExcelButton, Field, PageHeader, readJson, useCompanies, useFlash } from "../components/ui";
 import SalesInvoiceDialog from "../components/sales/SalesInvoiceDialog";
@@ -50,6 +50,7 @@ export default function CreateSales({ user }) {
 
   // Bill
   const [saleDate, setSaleDate] = useState(todayLocal());
+  const saleDateRef = useRef(null);
   const [billOpen, setBillOpen] = useState(false);
   const [billNumber, setBillNumber] = useState("");
   // Requisition the bill opens with (Outlet Orders > Create Sales); the form loads its items.
@@ -659,18 +660,37 @@ export default function CreateSales({ user }) {
             <p className="text-xs text-base-content/55">Choose the company and the {buyerType === "outlet" ? "outlet" : "distributor"} first.</p>
           )}
         </div>
-        <Field label="Date" required className="w-40">
-          {/* Backdated bills: admin only (the server checks this too). */}
-          <input
-            type="date"
-            className="input input-sm w-full"
-            min={isAdmin ? undefined : todayLocal()}
-            max={todayLocal()}
-            disabled={!ready || !isAdmin}
-            title={isAdmin ? undefined : "Only an admin can choose an earlier date."}
-            value={isAdmin ? saleDate : todayLocal()}
-            onChange={(e) => setSaleDate(e.target.value)}
-          />
+        <Field label="Date" required className="w-44">
+          {/* Backdated bills: admin only (the server checks this too). The icon opens the date picker. */}
+          <label className={`input input-sm w-full gap-1.5 ${!ready || !isAdmin ? "bg-base-200/70" : ""}`}>
+            <button
+              type="button"
+              className="shrink-0 text-primary disabled:text-base-content/40"
+              title={isAdmin ? "Choose the bill date" : "Only an admin can choose an earlier date."}
+              aria-label="Choose the bill date"
+              disabled={!ready || !isAdmin}
+              onClick={() => {
+                try {
+                  saleDateRef.current?.showPicker();
+                } catch {
+                  saleDateRef.current?.focus();
+                }
+              }}
+            >
+              <MdCalendarMonth size={18} />
+            </button>
+            <input
+              ref={saleDateRef}
+              type="date"
+              className="grow"
+              min={isAdmin ? undefined : todayLocal()}
+              max={todayLocal()}
+              disabled={!ready || !isAdmin}
+              title={isAdmin ? undefined : "Only an admin can choose an earlier date."}
+              value={isAdmin ? saleDate : todayLocal()}
+              onChange={(e) => setSaleDate(e.target.value)}
+            />
+          </label>
         </Field>
         <button type="button" className="btn btn-primary btn-sm" disabled={!ready || openingDraft !== null} onClick={openBill}>
           <MdAdd size={18} /> Create Bill
