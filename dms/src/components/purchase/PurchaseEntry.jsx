@@ -10,6 +10,7 @@ import {
   emptyLine,
   erpKey,
   isEverestCompany,
+  isFreeGoodsCompany,
   itemFields,
   lineSnapshot,
   qty,
@@ -19,7 +20,8 @@ import {
   validateLine,
 } from "../../utils/purchaseCalc";
 
-const lineKey = (l) => `${erpKey(l.productErpId)}|${(Math.round((Number(l.mrp) || 0) * 100) / 100).toFixed(2)}`;
+// One line per item + MRP; a free-goods line is a separate item from the paid one.
+const lineKey = (l) => `${erpKey(l.productErpId)}|${(Math.round((Number(l.mrp) || 0) * 100) / 100).toFixed(2)}|${l.isFree ? "free" : "paid"}`;
 
 const jsonPost = (path, body, method = "POST") =>
   apiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -109,6 +111,8 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
   const everest = isEverestCompany(company?.name);
   // "Create sale bills?" = Yes on Add Company: wholesale / retail prices are entered here.
   const saleBill = Boolean(company) && Number(company.creates_sale_bill ?? 1) !== 0;
+  // ASSAM TEA CORPORATION: a line can be marked as free goods.
+  const freeGoods = isFreeGoodsCompany(company?.name);
   const hasSavedLines = lines.some((l) => l.sourceDmsItemId);
 
   // Keep the draft up to date while this screen is open.
@@ -372,7 +376,16 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
     }
   };
 
-  const totals = lines.reduce(
+  // Paid lines only; free goods are counted separately below them.
+  const freeLines = lines.filter((l) => l.isFree);
+  const freeTotals = freeLines.reduce(
+    (sum, l) => ({
+      pcs: sum.pcs + (Number(l.totalCurrentStockInPcs) || 0),
+      boxes: sum.boxes + (Number(l.currentStockInCase) || 0),
+    }),
+    { pcs: 0, boxes: 0 }
+  );
+  const totals = lines.filter((l) => !l.isFree).reduce(
     (sum, l) => ({
       pcs: sum.pcs + (Number(l.totalCurrentStockInPcs) || 0),
       boxes: sum.boxes + (Number(l.currentStockInCase) || 0),
@@ -517,6 +530,18 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
               <div className="grid grid-cols-2 gap-x-3 gap-y-3 md:grid-cols-3 xl:grid-cols-[minmax(11rem,1.3fr)_0.8fr_1fr_1fr_1.2fr_1.2fr]">
                 <Field label="Item name" required className="col-span-2 md:col-span-3 xl:col-span-1">
                   <ItemPicker items={sellerItems} value={pickedItem} onPick={pickItem} disabled={!ready} loading={loadingItems} />
+                  {freeGoods && (
+                    <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-sm" title="Saved as a separate free item with its own stock, at Rs. 0.">
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-success checkbox-sm"
+                        checked={Boolean(line.isFree)}
+                        disabled={Boolean(line.sourceDmsItemId)}
+                        onChange={(e) => setLine((prev) => ({ ...prev, isFree: e.target.checked }))}
+                      />
+                      Free goods
+                    </label>
+                  )}
                 </Field>
                 {[
                   ["HSN code", pickedItem?.hsn_code || line.hsnCode, true],
@@ -721,6 +746,7 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
                       </div>
                       <div className="truncate text-xs text-base-content/55">
                         <span className="font-mono">{l.productErpId}</span>
+                        {l.isFree && <span className="badge badge-success badge-xs ml-2">FREE</span>}
                         {l.isUpdate && <span className="ml-2 text-info">replaces earlier line</span>}
                         {l.sourceDmsItemId && <span className="ml-2 text-secondary">saved</span>}
                       </div>
@@ -803,6 +829,20 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
                   <td className="text-right font-semibold tabular-nums">{rupees(totals.value)}</td>
                   <td colSpan={saleBill ? 6 : 4} />
                 </tr>
+                {freeLines.length > 0 && (
+                  <tr className="text-sm text-success">
+                    <td />
+                    <td colSpan={2} className="font-semibold">
+                      Free goods ({freeLines.length} item{freeLines.length === 1 ? "" : "s"})
+                    </td>
+                    <td className="text-right tabular-nums">{qty(freeTotals.boxes)}</td>
+                    <td />
+                    <td className="text-right font-semibold tabular-nums">{qty(freeTotals.pcs)}</td>
+                    <td colSpan={6} />
+                    <td className="text-right font-semibold">FREE</td>
+                    <td colSpan={saleBill ? 6 : 4} />
+                  </tr>
+                )}
               </tfoot>
             </table>
           </div>

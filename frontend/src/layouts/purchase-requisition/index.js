@@ -384,7 +384,9 @@ function PurchaseRequisition() {
     if (!qty || qty > Number(selectedItem.total_current_stock_in_pcs)) {
       return alert(`Quantity cannot exceed current stock (${selectedItem.total_current_stock_in_pcs}).`);
     }
-    const rate = priceType === "wholesale" ? selectedItem.wholesale_price : selectedItem.retail_price;
+    // Free goods bought as free (ERP ID ends in -FREE): their own stock, at Rs. 0.
+    const freeItem = String(selectedItem.product_erp_id || "").trim().toUpperCase().endsWith("-FREE");
+    const rate = freeItem ? 0 : priceType === "wholesale" ? selectedItem.wholesale_price : selectedItem.retail_price;
     const base = {
       productErpId: selectedItem.product_erp_id,
       productName: selectedItem.product_name,
@@ -393,7 +395,7 @@ function PurchaseRequisition() {
       mrp: selectedItem.mrp,
       gstPercent: selectedItem.gst_percent || 5,
       available: selectedItem.total_current_stock_in_pcs,
-      priceType,
+      priceType: freeItem ? "free" : priceType,
     };
     // Same item at several MRPs: the qty is taken lot by lot (earliest expiry, then lowest
     // MRP), one line per lot at that lot's MRP and rate.
@@ -406,7 +408,7 @@ function PurchaseRequisition() {
         batchNumber: lot.batchNumber || "",
         expiryDate: lot.expiryDate || "",
         quantity: lotQty,
-        rate: Number(lotPrice(lot, priceType) || rate || 0),
+        rate: freeItem ? 0 : Number(lotPrice(lot, priceType) || rate || 0),
         fromLot: true,
       }))
       : [{ ...base, quantity: qty, rate: Number(rate || 0) }];

@@ -5,6 +5,7 @@ import DmsStockModel, { marginFromDp } from '../models/dmsStockModel.js';
 import PhysicalStockModel from '../models/physicalStockModel.js';
 import SellerItemModel from '../models/sellerItemModel.js';
 import PurchaseSellerModel from '../models/purchaseSellerModel.js';
+import { freeGoodsErp, freeGoodsName, isFreeGoodsCompany, isFreeGoodsErp } from '../utils/freeGoods.js';
 
 const HEADER_ALIASES = {
     productErpId: ['product erp id'],
@@ -714,6 +715,14 @@ export const lookupDmsStockProduct = async (req, res) => {
     }
 };
 
+// A free-goods line keeps its MRP, DP, qty, batch and dates but has no purchase value,
+// no GST and no sale price (it goes out at Rs. 0).
+const FREE_MONEY = {
+    pricePerPiece: 0, dpPerUnitStock: 0, purchasePrice: 0, totalValue: 0, price: 0,
+    discountAmount: 0, cgstAmount: 0, sgstAmount: 0, taxableAmount: 0,
+    retailPrice: 0, wholesalePrice: 0, retailMargin: 0, wholesaleMargin: 0,
+};
+
 function manualItemToRow(item = {}) {
     return {
         'Product ERP ID': item.productErpId,
@@ -749,7 +758,20 @@ export const createManualDmsStock = async (req, res) => {
             return res.status(400).json({ error: 'Please select a seller.' });
         }
 
-        const items = Array.isArray(req.body?.items) ? req.body.items : [];
+        // ASSAM TEA CORPORATION: a line ticked "Free goods" becomes its own item (ERP-FREE).
+        const freeGoods = isFreeGoodsCompany(company.name);
+        const items = (Array.isArray(req.body?.items) ? req.body.items : []).map((item) => (
+            freeGoods && (item?.isFree === true || item?.isFree === 'true' || isFreeGoodsErp(item?.productErpId))
+                ? {
+                    ...item,
+                    isFree: true,
+                    productErpId: freeGoodsErp(item.productErpId),
+                    productName: freeGoodsName(item.productName),
+                    retailPrice: '',
+                    wholesalePrice: '',
+                }
+                : { ...item, isFree: false }
+        ));
         const invoiceNumber = textValue(req.body?.invoiceNumber) || null;
         const salePriceOptional = isSalePriceOptionalCompany(company.name);
         if (!items.length) {
@@ -862,6 +884,7 @@ export const createManualDmsStock = async (req, res) => {
                     wholesaleMargin: marginFromDp(wholesalePrice, dpPrice),
                 };
             })
+            .map((row, index) => (items[index]?.isFree ? { ...row, ...FREE_MONEY } : row))
             .filter((row) => row.productErpId || row.productName)
             .map((row) => ({
                 ...row,
@@ -977,6 +1000,8 @@ export const updateDmsStockItem = async (req, res) => {
                 || mrpRow.mrp <= 0 || mrpRow.dpPrice <= 0) {
                 return res.status(400).json({ error: 'Enter valid dates, MRP and DP price.' });
             }
+            const free = isFreeGoodsErp(existing.product_erp_id);
+            if (free) Object.assign(mrpRow, FREE_MONEY);
             const mrpResult = await DmsStockModel.updateInvoiceItem(itemId, mrpRow);
             await syncDmsRowsToPhysicalAndCurrent(existing.import_id, [{
                 productErpId: existing.product_erp_id,
@@ -985,7 +1010,7 @@ export const updateDmsStockItem = async (req, res) => {
                 variantName: existing.variant_name,
                 pcsPerBox,
                 totalCurrentStockInPcs: totalPieces,
-                pricePerPiece: calc.costPerPiece,
+                pricePerPiece: free ? 0 : calc.costPerPiece,
                 mrp: calc.mrp,
             }], new Date().toISOString().slice(0, 10));
             return res.json({ message: 'Invoice item updated successfully.', ...mrpResult });
@@ -1022,6 +1047,8 @@ export const updateDmsStockItem = async (req, res) => {
                 error: 'Enter valid batch, dates, MRP, DP, and GST-inclusive retail/wholesale prices.',
             });
         }
+        const freeLine = isFreeGoodsErp(existing.product_erp_id);
+        if (freeLine) Object.assign(row, FREE_MONEY);
         const result = await DmsStockModel.updateInvoiceItem(itemId, row);
         await syncDmsRowsToPhysicalAndCurrent(existing.import_id, [{
             productErpId: existing.product_erp_id,
@@ -1030,7 +1057,7 @@ export const updateDmsStockItem = async (req, res) => {
             variantName: existing.variant_name,
             pcsPerBox,
             totalCurrentStockInPcs: totalPieces,
-            pricePerPiece: dpPrice,
+            pricePerPiece: freeLine ? 0 : dpPrice,
             mrp: row.mrp,
         }], new Date().toISOString().slice(0, 10));
         res.json({ message: 'Invoice item updated successfully.', ...result });

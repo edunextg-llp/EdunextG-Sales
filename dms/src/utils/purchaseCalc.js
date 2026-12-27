@@ -24,6 +24,14 @@ export const isEverestCompany = (companyName) =>
 
 export const erpKey = (value) => String(value || "").trim().toLowerCase();
 
+// ASSAM TEA CORPORATION: a line can be ticked "Free goods". The server saves it as its own item
+// (ERP ID + "-FREE"), with its own stock and no purchase value. Keep in sync with
+// backend/src/utils/freeGoods.js.
+const FREE_GOODS_COMPANIES = ["ASSAM TEA CORPORATION"];
+export const isFreeGoodsCompany = (companyName) =>
+  FREE_GOODS_COMPANIES.includes(String(companyName || "").trim().replace(/\s+/g, " ").toUpperCase());
+export const isFreeGoodsErp = (erpId) => String(erpId || "").trim().toUpperCase().endsWith("-FREE");
+
 export const todayLocal = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -62,6 +70,7 @@ export const emptyLine = () => ({
   retailPrice: "",
   sourceItemId: null,
   sourceDmsItemId: null,
+  isFree: false,
 });
 
 /** Item details for a line, taken from the seller's item (Add Item). */
@@ -153,7 +162,9 @@ export function validateLine(line, everest) {
 /** The object sent to the backend for one line. Also what the lines table shows. */
 export function lineSnapshot(line, everest, isUpdate) {
   const c = calcLine(line, everest);
-  const money = (v) => (Math.round(v * 10000) / 10000).toString();
+  const isFree = Boolean(line.isFree);
+  // Free goods: same item details, but no purchase value (the server saves them at Rs. 0).
+  const money = (v) => (isFree ? "0" : (Math.round(v * 10000) / 10000).toString());
   return {
     pricingMode: "mrp",
     productErpId: String(line.productErpId || "").trim(),
@@ -175,8 +186,9 @@ export function lineSnapshot(line, everest, isUpdate) {
     primaryDiscountPercent: everest ? line.primaryDiscountPercent : "",
     cashDiscountPercent: everest ? line.cashDiscountPercent : "",
     gstPercent: String(c.gstPercent),
-    wholesalePrice: line.wholesalePrice ?? "",
-    retailPrice: line.retailPrice ?? "",
+    wholesalePrice: isFree ? "" : line.wholesalePrice ?? "",
+    retailPrice: isFree ? "" : line.retailPrice ?? "",
+    isFree,
     price: money(c.net),
     discountAmount: money(c.discountAmount),
     taxableAmount: money(c.taxable),

@@ -31,6 +31,7 @@ function toEntryLine(item) {
   const base = {
     id: `invoice-item-${item.id}`,
     sourceDmsItemId: item.id,
+    isFree: String(item.product_erp_id || "").trim().toUpperCase().endsWith("-FREE"),
     productErpId: item.product_erp_id || "",
     productName: item.product_name || "",
     variantName: item.variant_name || "",

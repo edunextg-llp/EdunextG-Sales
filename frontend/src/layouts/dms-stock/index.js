@@ -350,6 +350,14 @@ const getImportUploadDate = (stockImport) =>
   stockImport?.upload_date || stockImport?.created_at || null;
 
 // Companies whose DMS stock entries do not need Retail / Wholesale Price.
+// ASSAM TEA CORPORATION: a line can be ticked "Free goods"; the server saves it as its own item
+// (ERP ID + "-FREE") with its own stock and no purchase value. Keep in sync with backend/src/utils/freeGoods.js.
+const FREE_GOODS_COMPANIES = ["ASSAM TEA CORPORATION"];
+const isFreeGoodsCompany = (name) =>
+  FREE_GOODS_COMPANIES.includes(String(name || "").trim().replace(/\s+/g, " ").toUpperCase());
+// Same item: the free-goods line and the paid line are separate items.
+const pendingKey = (item) => `${normalizeErpKey(item.productErpId)}|${item.isFree ? "free" : "paid"}`;
+
 // Keep in sync with SALE_PRICE_OPTIONAL_COMPANIES in backend dmsStockController.js.
 const SALE_PRICE_OPTIONAL_COMPANIES = ["SALONI", "ASSAM TEA CORPORATION"];
 const isSalePriceOptionalCompany = (name) =>
@@ -415,6 +423,9 @@ function DmsStock() {
   const [companies, setCompanies] = useState([]);
   // SALONI (Distributor) and ASSAM TEA CORPORATION (CNF) do not need Retail / Wholesale Price.
   const salePricesOptional = isSalePriceOptionalCompany(
+    companies.find((company) => String(company.id) === String(manualCompanyId))?.name
+  );
+  const freeGoodsCompany = isFreeGoodsCompany(
     companies.find((company) => String(company.id) === String(manualCompanyId))?.name
   );
   const [uploadCompanyType, setUploadCompanyType] = useState("");
@@ -730,7 +741,7 @@ function DmsStock() {
   const handleSellerItemSelect = (itemId) => {
     setSelectedSellerItemId(itemId);
     const sellerItem = sellerItems.find((item) => String(item.id) === String(itemId));
-    setManualItem(mapSellerItemToManualItem(sellerItem));
+    setManualItem((prev) => ({ ...mapSellerItemToManualItem(sellerItem), isFree: Boolean(freeGoodsCompany && prev.isFree) }));
     setMessage("Item details loaded. Enter stock and price fields below.");
   };
 
@@ -786,10 +797,19 @@ function DmsStock() {
       return;
     }
 
-    const totals = calcManualTotals(manualItem);
+    const isFree = Boolean(freeGoodsCompany && manualItem.isFree);
+    // Free goods keep the same details but carry no purchase value (saved at Rs. 0).
+    const totals = isFree
+      ? {
+        ...calcManualTotals(manualItem),
+        price: "0", discountAmount: "0", taxableAmount: "0", cgstAmount: "0", sgstAmount: "0",
+        totalValue: "0", retailMargin: "0", wholesaleMargin: "0",
+      }
+      : calcManualTotals(manualItem);
     const erpKey = normalizeErpKey(manualItem.productErpId);
+    const lineKey = pendingKey({ productErpId: manualItem.productErpId, isFree });
     const replacingExisting = erpKey && pendingItems.some(
-      (item) => normalizeErpKey(item.productErpId) === erpKey && item.id !== editingPendingId
+      (item) => pendingKey(item) === lineKey && item.id !== editingPendingId
     );
     const snapshot = {
       productErpId: String(manualItem.productErpId || "").trim(),
@@ -799,8 +819,9 @@ function DmsStock() {
       currentStockInCase: manualItem.currentStockInCase,
       currentStockInPcs: manualItem.currentStockInPcs,
       totalCurrentStockInPcs: totals.totalCurrentStockInPcs,
-      pricePerPiece: manualItem.dpPrice,
-      purchasePrice: manualItem.dpPrice,
+      pricePerPiece: isFree ? "0" : manualItem.dpPrice,
+      purchasePrice: isFree ? "0" : manualItem.dpPrice,
+      isFree,
       batchNumber: manualItem.batchNumber,
       mfgDate: manualItem.mfgDate,
       expiryDate: manualItem.expiryDate,
@@ -812,8 +833,8 @@ function DmsStock() {
       taxableAmount: totals.taxableAmount,
       cgstAmount: totals.cgstAmount,
       sgstAmount: totals.sgstAmount,
-      retailPrice: manualItem.retailPrice,
-      wholesalePrice: manualItem.wholesalePrice,
+      retailPrice: isFree ? "" : manualItem.retailPrice,
+      wholesalePrice: isFree ? "" : manualItem.wholesalePrice,
       retailMargin: totals.retailMargin,
       wholesaleMargin: totals.wholesaleMargin,
       mrp: manualItem.mrp,
@@ -860,7 +881,7 @@ function DmsStock() {
       }
 
       const withoutSameErp = erpKey
-        ? prev.filter((item) => normalizeErpKey(item.productErpId) !== erpKey)
+        ? prev.filter((item) => pendingKey(item) !== lineKey)
         : prev;
 
       pendingIdRef.current += 1;
@@ -1696,6 +1717,20 @@ function DmsStock() {
                     />
                   )}
                 />
+                {freeGoodsCompany && (
+                  <label
+                    style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 13, cursor: "pointer" }}
+                    title="Saved as a separate free item with its own stock, at Rs. 0."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(manualItem.isFree)}
+                      disabled={Boolean(manualItem.sourceDmsItemId)}
+                      onChange={(event) => setManualItem((prev) => ({ ...prev, isFree: event.target.checked }))}
+                    />
+                    Free goods
+                  </label>
+                )}
               </Grid>
 
               <Grid item xs={12} md={3}>
@@ -1922,7 +1957,12 @@ function DmsStock() {
           {pendingItems.length > 0 && (
             <MDBox mt={3}>
               <MDTypography variant="button" fontWeight="bold" color="dark" mb={1} display="block">
-                Items to Save ({pendingItems.length})
+                Items to Save ({pendingItems.filter((item) => !item.isFree).length}
+                {pendingItems.some((item) => item.isFree)
+                  ? ` + ${pendingItems.filter((item) => item.isFree).length} free goods, ${pendingItems
+                    .filter((item) => item.isFree)
+                    .reduce((sum, item) => sum + (Number(item.totalCurrentStockInPcs) || 0), 0)} pcs free`
+                  : ""})
               </MDTypography>
               <TableContainer component={Paper} variant="outlined" sx={pendingTableContainerSx}>
                 <Table size="small" sx={pendingTableSx}>
@@ -1948,6 +1988,11 @@ function DmsStock() {
                       >
                         <TableCell sx={pendingBodyCellFullSx(120)} title={item.productErpId}>
                           {item.productErpId}
+                          {item.isFree && (
+                            <MDTypography variant="caption" color="success" fontWeight="bold" display="block">
+                              FREE
+                            </MDTypography>
+                          )}
                           {editingPendingId === item.id && (
                             <MDTypography variant="caption" color="success" display="block">
                               Editing

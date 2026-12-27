@@ -236,7 +236,8 @@ class DmsStockModel {
                     dsi.wholesale_price, dsi.gst_percent,
                     (SELECT si.hsn_code FROM seller_items si
                       WHERE si.company_id = i.company_id
-                        AND LOWER(TRIM(si.product_erp_id)) = LOWER(TRIM(dsi.product_erp_id))
+                        AND (LOWER(TRIM(si.product_erp_id)) = LOWER(TRIM(dsi.product_erp_id))
+                             OR CONCAT(LOWER(TRIM(si.product_erp_id)), '-free') = LOWER(TRIM(dsi.product_erp_id)))
                       LIMIT 1) AS hsn_code
              FROM dms_stock_items dsi
              INNER JOIN dms_stock_imports i ON i.id = dsi.import_id

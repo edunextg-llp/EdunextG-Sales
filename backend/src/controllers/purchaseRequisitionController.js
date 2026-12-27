@@ -7,6 +7,7 @@ import { getOverdueOutlets } from '../models/overdueSaleRequestModel.js';
 import { buildCurrentStockDiff } from './currentStockController.js';
 import { takeFromLots } from '../utils/stockLots.js';
 import { activeSchemesFor, freeFor } from './freeGoodsController.js';
+import { isFreeGoodsErp } from '../utils/freeGoods.js';
 
 // Today's date in India (the business day), as YYYY-MM-DD.
 const indiaToday = () => new Intl.DateTimeFormat('en-CA', {
@@ -131,6 +132,26 @@ export const create = async (req, res) => {
                 throw error;
             }
             const retailOnly = isRetailOnlyCompany(company);
+            // Free goods bought as free (ERP-FREE, e.g. ASSAM TEA): their own stock, Rs. 0.
+            const purchasedFree = isFreeGoodsErp(product.product_erp_id);
+            if (purchasedFree) {
+                const { lots: _lots, price_lines: _priceLines, ...productFields } = product;
+                return taken.map(({ lot, qty }) => ({
+                    ...productFields,
+                    mrp: lot.mrp,
+                    batch_number: lot.batchNumber || '',
+                    expiry_date: lot.expiryDate || '',
+                    retail_price: 0,
+                    wholesale_price: 0,
+                    quantity: qty,
+                    priceType: 'free',
+                    rate: 0,
+                    amount: 0,
+                    gst_percent: Number(product.gst_percent) || 5,
+                    is_free: true,
+                    free_note: 'Free goods',
+                }));
+            }
             const priceType = !retailOnly && entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
             return taken.map(({ lot, qty }) => {
                 const preferredRate = priceType === 'wholesale' ? Number(lot.wholesale_price) : Number(lot.retail_price);
