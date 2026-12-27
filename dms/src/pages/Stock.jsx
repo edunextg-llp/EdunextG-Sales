@@ -14,7 +14,7 @@ import {
 import { apiFetch } from "../auth";
 import { COMPANY_TYPES, ExcelButton, PageHeader, readJson, useCompanies } from "../components/ui";
 import { downloadExcel, fileSafe } from "../utils/excel";
-import { qty, rupees } from "../utils/purchaseCalc";
+import { isFreeGoodsErp, qty, rupees } from "../utils/purchaseCalc";
 
 // Stock: every product's current stock (physical minus DMS, the same figure as the
 // main site's Current Stock), one row per item. When an item was bought at more than
@@ -466,6 +466,8 @@ export default function Stock() {
                             <span className="truncate font-medium" title={itemName(it)}>
                               {itemName(it)}
                             </span>
+                            {/* Free goods (ERP ID ending -FREE): own stock, no purchase value. */}
+                            {isFreeGoodsErp(it.product_erp_id) && <span className="badge badge-success badge-xs shrink-0 font-semibold">FREE</span>}
                           </div>
                           <div className="truncate pl-4 text-xs text-base-content/55">
                             <span className="font-mono">{it.product_erp_id}</span>
@@ -499,7 +501,12 @@ export default function Stock() {
                           </div>
                         </td>
                         <td className="min-w-56">
-                          {it.prices.length === 0 ? (
+                          {isFreeGoodsErp(it.product_erp_id) ? (
+                            <span className="whitespace-nowrap text-sm tabular-nums">
+                              {num(it.mrp) ? <span className="font-medium">MRP {rupees(it.mrp)}</span> : null}
+                              <span className="ml-2 font-semibold text-success">FREE</span>
+                            </span>
+                          ) : it.prices.length === 0 ? (
                             <span className="tabular-nums">{num(it.mrp) ? `MRP ${rupees(it.mrp)}` : "—"}</span>
                           ) : (
                             <ul className={multi ? "space-y-1 rounded border border-primary/15 bg-base-100 px-2 py-1.5" : ""}>
@@ -514,7 +521,7 @@ export default function Stock() {
                               {multi && <li className="pt-0.5 text-[11px] text-primary">{it.prices.length} prices · one stock</li>}
                             </ul>
                           )}
-                          {(num(it.wholesale_price) > 0 || num(it.retail_price) > 0) && (
+                          {!isFreeGoodsErp(it.product_erp_id) && (num(it.wholesale_price) > 0 || num(it.retail_price) > 0) && (
                             <div className="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-base-content/70">
                               {num(it.wholesale_price) > 0 && <span>Wholesale {rupees(it.wholesale_price)}</span>}
                               {num(it.retail_price) > 0 && <span>Retail {rupees(it.retail_price)}</span>}
@@ -522,10 +529,18 @@ export default function Stock() {
                           )}
                         </td>
                         <td className="whitespace-nowrap text-right tabular-nums">
-                          {rupees(it.price_per_piece, 4)}
-                          {multi && <div className="text-[11px] text-base-content/50">average</div>}
+                          {isFreeGoodsErp(it.product_erp_id) ? (
+                            <span className="font-semibold text-success">FREE</span>
+                          ) : (
+                            <>
+                              {rupees(it.price_per_piece, 4)}
+                              {multi && <div className="text-[11px] text-base-content/50">average</div>}
+                            </>
+                          )}
                         </td>
-                        <td className="whitespace-nowrap text-right font-medium tabular-nums">{rupees(it.total_value)}</td>
+                        <td className="whitespace-nowrap text-right font-medium tabular-nums">
+                          {isFreeGoodsErp(it.product_erp_id) ? <span className="font-semibold text-success">FREE</span> : rupees(it.total_value)}
+                        </td>
                       </tr>
                     );
                   })}
