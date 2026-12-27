@@ -537,7 +537,11 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
                         className="checkbox checkbox-success checkbox-sm"
                         checked={Boolean(line.isFree)}
                         disabled={Boolean(line.sourceDmsItemId)}
-                        onChange={(e) => setLine((prev) => ({ ...prev, isFree: e.target.checked }))}
+                        onChange={(e) => {
+                          const isFree = e.target.checked;
+                          // Free goods have no DP, wholesale or retail price.
+                          setLine((prev) => ({ ...prev, isFree, ...(isFree ? { dpPrice: "", wholesalePrice: "", retailPrice: "" } : {}) }));
+                        }}
                       />
                       Free goods
                     </label>
@@ -583,9 +587,13 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
               <Field label="MRP" required>
                 <input type="number" min="0" step="0.01" className="input w-full" value={line.mrp} onChange={set("mrp")} />
               </Field>
-              <Field label="DP price / pc" required>
-                <input type="number" min="0" step="0.0001" className="input w-full" value={line.dpPrice} onChange={set("dpPrice")} />
-              </Field>
+              {line.isFree ? (
+                <ReadBox label="DP price / pc" value="FREE" />
+              ) : (
+                <Field label="DP price / pc" required>
+                  <input type="number" min="0" step="0.0001" className="input w-full" value={line.dpPrice} onChange={set("dpPrice")} />
+                </Field>
+              )}
               <Field label="No. of boxes" required>
                 <input type="number" min="0" step="1" className="input w-full" value={line.currentStockInCase} onChange={set("currentStockInCase")} />
               </Field>
@@ -628,8 +636,8 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
               <ReadBox label="Total amt (Net + GST)" value={calc.total ? rupees(calc.total) : ""} strong />
             </div>
 
-            {/* Sale prices: only for companies that make sale bills */}
-            {saleBill && (
+            {/* Sale prices: only for companies that make sale bills. Free goods have none. */}
+            {saleBill && !line.isFree && (
               <div className="grid grid-cols-2 gap-x-3 gap-y-3 border-t border-dashed border-base-300 pt-4 md:grid-cols-5">
                 {/* DP per piece with GST on top (no discount) */}
                 <ReadBox
@@ -677,7 +685,7 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
               <SlipRow label="Cost per pc (incl. GST)" value={rupees(calc.costPerPieceWithGst, 4)} strong />
               <SlipRow label="Cost per pc (excl. GST)" value={rupees(calc.costPerPiece, 4)} muted />
             </div>
-            {saleBill && (Number(line.wholesalePrice) > 0 || Number(line.retailPrice) > 0) && (
+            {saleBill && !line.isFree && (Number(line.wholesalePrice) > 0 || Number(line.retailPrice) > 0) && (
               <div className="mt-2">
                 {Number(line.wholesalePrice) > 0 && (
                   <SlipRow label="Wholesale / pc" value={rupees(line.wholesalePrice)} />
@@ -756,7 +764,7 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
                     <td className="text-right tabular-nums">{qty(l.currentStockInPcs)}</td>
                     <td className="text-right tabular-nums">{qty(l.totalCurrentStockInPcs)}</td>
                     <td className="text-right tabular-nums">{rupees(l.mrp)}</td>
-                    <td className="text-right tabular-nums">{rupees(l.dpPrice || l.mrp, 4)}</td>
+                    <td className="text-right tabular-nums">{l.isFree ? <span className="text-base-content/45">—</span> : rupees(l.dpPrice || l.mrp, 4)}</td>
                     <td className="text-right tabular-nums">{rupees(l.price)}</td>
                     <td className="text-right tabular-nums" title={
                       l.tradeDiscountPercent !== undefined && l.tradeDiscountPercent !== ""
@@ -768,15 +776,15 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
                     <td className="text-right tabular-nums">{rupees(l.taxableAmount)}</td>
                     <td className="text-right tabular-nums">{rupees(Number(l.cgstAmount || 0) + Number(l.sgstAmount || 0))}</td>
                     <td className="text-right font-semibold tabular-nums">{rupees(l.totalValue)}</td>
-                    <td className="text-right tabular-nums">{rupees(dpAmtPerPiece({ ...l, dpPrice: l.dpPrice || l.mrp }), 4)}</td>
+                    <td className="text-right tabular-nums">{l.isFree ? <span className="text-base-content/45">—</span> : rupees(dpAmtPerPiece({ ...l, dpPrice: l.dpPrice || l.mrp }), 4)}</td>
                     {saleBill && (
                       <td className="text-right tabular-nums">
-                        {Number(l.wholesalePrice) > 0 ? rupees(l.wholesalePrice) : <span className="text-base-content/45">{l.sourceDmsItemId ? "—" : "last"}</span>}
+                        {Number(l.wholesalePrice) > 0 ? rupees(l.wholesalePrice) : <span className="text-base-content/45">{l.sourceDmsItemId || l.isFree ? "—" : "last"}</span>}
                       </td>
                     )}
                     {saleBill && (
                       <td className="text-right tabular-nums">
-                        {Number(l.retailPrice) > 0 ? rupees(l.retailPrice) : <span className="text-base-content/45">{l.sourceDmsItemId ? "—" : "last"}</span>}
+                        {Number(l.retailPrice) > 0 ? rupees(l.retailPrice) : <span className="text-base-content/45">{l.sourceDmsItemId || l.isFree ? "—" : "last"}</span>}
                       </td>
                     )}
                     <td className="text-xs">{showDate(l.mfgDate)}</td>

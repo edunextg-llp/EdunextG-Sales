@@ -96,7 +96,8 @@ export const lineDiscountPercent = (line, everest) =>
 export function calcLine(line, everest) {
   const qty = num(line.pcsPerBox) * num(line.currentStockInCase) + num(line.currentStockInPcs);
   // Lines saved before DP was on the form used MRP as the base rate.
-  const dp = num(line.dpPrice) || num(line.mrp);
+  // Free goods have no DP price, so every amount on them is 0.
+  const dp = line.isFree ? 0 : num(line.dpPrice) || num(line.mrp);
   const discountPercent = lineDiscountPercent(line, everest);
   const gstPercent = line.gstPercent === "" || line.gstPercent == null ? 5 : clampPct(line.gstPercent);
 
@@ -124,8 +125,9 @@ export function calcLine(line, everest) {
   };
 }
 
-/** DP amt per piece = DP + GST (no discount). */
+/** DP amt per piece = DP + GST (no discount). Free goods have none. */
 export const dpAmtPerPiece = (line) => {
+  if (line.isFree) return 0;
   const gst = line.gstPercent === "" || line.gstPercent == null ? 5 : clampPct(line.gstPercent);
   return num(line.dpPrice) * (1 + gst / 100);
 };
@@ -138,8 +140,10 @@ export function validateLine(line, everest) {
     return "Enter the number of boxes or loose pieces.";
   }
   if (!line.mrp || Number(line.mrp) <= 0) return "Enter a valid MRP.";
-  if (!line.dpPrice || Number(line.dpPrice) <= 0) return "Enter a valid DP price.";
+  if (!line.isFree && (!line.dpPrice || Number(line.dpPrice) <= 0)) return "Enter a valid DP price.";
   if (line.mfgDate && line.expiryDate && line.mfgDate > line.expiryDate) return "Expiry date must be after MFG date.";
+  // Free goods: no DP, wholesale or retail price, so nothing more to check.
+  if (line.isFree) return "";
   const parts = everest
     ? [line.tradeDiscountPercent, line.primaryDiscountPercent, line.cashDiscountPercent]
     : [line.discountPercent];
@@ -180,7 +184,7 @@ export function lineSnapshot(line, everest, isUpdate) {
     mfgDate: line.mfgDate,
     expiryDate: line.expiryDate,
     mrp: line.mrp,
-    dpPrice: line.dpPrice,
+    dpPrice: isFree ? "" : line.dpPrice,
     discountPercent: String(c.discountPercent),
     tradeDiscountPercent: everest ? line.tradeDiscountPercent : "",
     primaryDiscountPercent: everest ? line.primaryDiscountPercent : "",

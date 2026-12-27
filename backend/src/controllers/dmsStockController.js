@@ -717,8 +717,9 @@ export const lookupDmsStockProduct = async (req, res) => {
 
 // A free-goods line keeps its MRP, DP, qty, batch and dates but has no purchase value,
 // no GST and no sale price (it goes out at Rs. 0).
+// Free goods have no DP, wholesale or retail price, and no margins.
 const FREE_MONEY = {
-    pricePerPiece: 0, dpPerUnitStock: 0, purchasePrice: 0, totalValue: 0, price: 0,
+    dpPrice: 0, pricePerPiece: 0, dpPerUnitStock: 0, purchasePrice: 0, totalValue: 0, price: 0,
     discountAmount: 0, cgstAmount: 0, sgstAmount: 0, taxableAmount: 0,
     retailPrice: 0, wholesalePrice: 0, retailMargin: 0, wholesaleMargin: 0,
 };
@@ -1040,9 +1041,11 @@ export const updateDmsStockItem = async (req, res) => {
         if ((row.mfgDate && !/^\d{4}-\d{2}-\d{2}$/.test(row.mfgDate))
             || (row.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(row.expiryDate))
             || (row.mfgDate && row.expiryDate && row.mfgDate > row.expiryDate)
-            || row.dpPrice <= 0 || row.mrp <= 0
-            || isSalePriceInvalid(row.retailPrice, row.dpPrice, row.discountPercent, salePriceOptional)
-            || isSalePriceInvalid(row.wholesalePrice, row.dpPrice, row.discountPercent, salePriceOptional)) {
+            || row.mrp <= 0
+            || (!isFreeGoodsErp(existing.product_erp_id) && (
+                row.dpPrice <= 0
+                || isSalePriceInvalid(row.retailPrice, row.dpPrice, row.discountPercent, salePriceOptional)
+                || isSalePriceInvalid(row.wholesalePrice, row.dpPrice, row.discountPercent, salePriceOptional)))) {
             return res.status(400).json({
                 error: 'Enter valid batch, dates, MRP, DP, and GST-inclusive retail/wholesale prices.',
             });

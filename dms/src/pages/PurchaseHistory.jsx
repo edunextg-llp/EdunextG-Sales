@@ -61,7 +61,7 @@ function toEntryLine(item) {
     return {
       ...base,
       pricingMode: "mrp",
-      dpPrice: str(item.dp_price || item.mrp || ""),
+      dpPrice: base.isFree ? "" : str(item.dp_price || item.mrp || ""),
       tradeDiscountPercent: str(raw["Trade Discount %"]),
       primaryDiscountPercent: str(raw["Primary Discount %"]),
       cashDiscountPercent: str(raw["Cash Discount %"]),
