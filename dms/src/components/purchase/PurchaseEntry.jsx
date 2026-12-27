@@ -401,7 +401,7 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
   const anyBusy = Boolean(busy);
 
   return (
-    <div className="pb-20">
+    <div className="pb-24">
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-base-300 pb-4">
         <div>
           <button type="button" className="btn btn-ghost btn-xs -ml-2 mb-1 gap-1 font-normal" onClick={onClose}>
@@ -857,8 +857,9 @@ export default function PurchaseEntry({ companies, draft, onClose, onSaved, onSt
         )}
       </section>
 
-      {/* Save bar */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-base-300 bg-base-100/95 backdrop-blur min-[1200px]:left-[250px]">
+      {/* Save bar: pinned just above the layout's fixed footer (Layout.jsx, ~44px tall, taller
+          on phones where its three lines stack) and above it in z-order, so the footer can't hide it. */}
+      <div className="fixed inset-x-0 bottom-[76px] z-[1101] border-t sm:bottom-[44px] border-base-300 bg-base-100/95 backdrop-blur min-[1200px]:left-[250px]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-end gap-3 px-6 py-3">
           <p className="mr-auto text-sm text-base-content/70">
             {lines.length} item{lines.length === 1 ? "" : "s"} · {qty(totals.pcs)} pcs ·{" "}
