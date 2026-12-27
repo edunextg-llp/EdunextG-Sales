@@ -1,4 +1,5 @@
 import StaffModel from '../models/staffModel.js';
+import { outletErpSuffixForStaff, withOutletErpSuffix } from '../utils/outletErpId.js';
 import { resolveCurrentActor } from '../utils/requestContext.js';
 import { normalizeAreaName, WEEKDAYS } from '../migrations/migrateAreas.js';
 
@@ -884,6 +885,8 @@ export const addCounter = async (req, res) => {
 
         if (Array.isArray(counters)) {
             const erpIds = new Set();
+            // EVEREST (NEEVAN) staff: the outlet's ERP ID + "NEEV" (added here, not trusted from the form).
+            const erpSuffix = await outletErpSuffixForStaff(id);
 
             for (let i = 0; i < counters.length; i++) {
                 const counter = counters[i];
@@ -904,7 +907,7 @@ export const addCounter = async (req, res) => {
                     return res.status(400).json({ error: whatsappValidation.error });
                 }
 
-                let outletErpId = String(counter.outletErpId || '').trim();
+                let outletErpId = withOutletErpSuffix(String(counter.outletErpId || '').trim(), erpSuffix);
                 const outletName = String(counter.outletName || '').trim();
                 const address = String(counter.address || '').trim();
                 const googleLocationValidation = validateGoogleMapsLocation(
@@ -1339,14 +1342,17 @@ export const uploadOutletsExcel = async (req, res) => {
 
         const parsedCounters = [];
         const fileErpIds = new Set();
+        const erpSuffix = await outletErpSuffixForStaff(staffId);
         for (let index = 0; index < dataRows.length; index++) {
             const row = dataRows[index];
             const rowNumber = index + 2;
             const [
-                staffType, companyName, staffName, day, location, outletErpId,
+                staffType, companyName, staffName, day, location, uploadedErpId,
                 outletName, gstApplicable, gstNumber, contactNumber, whatsappNumber,
                 googleLocation,
             ] = Array.from({ length: 12 }, (_, column) => normalizeOutletUploadText(row[column]));
+            // EVEREST (NEEVAN) staff: the outlet's ERP ID + "NEEV".
+            const outletErpId = withOutletErpSuffix(uploadedErpId, erpSuffix);
 
             const expectedStaffType = staff.staff_type === 'cnf' ? 'cnf' : 'distributor';
             if (normalizeOutletUploadKey(staffType).replace(/er$/, 'or') !== expectedStaffType) {
@@ -4073,7 +4079,10 @@ export const editCounter = async (req, res) => {
             return res.status(403).json({ error: 'You can edit only your own outlets.' });
         }
 
-        const normalizedOutletErpId = String(outletErpId || '').trim();
+        const normalizedOutletErpId = withOutletErpSuffix(
+            String(outletErpId || '').trim(),
+            await outletErpSuffixForStaff(existingCounter.staff_id)
+        );
         const normalizedOutletName = String(outletName || '').trim();
         const contactValidation = validateDigitsOnly(contactNumber, 'Contact number');
         if (!contactValidation.valid) {

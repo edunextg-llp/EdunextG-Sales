@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { outletErpSuffixForStaff, withOutletErpSuffix } from '../utils/outletErpId.js';
 import jwt from 'jsonwebtoken';
 import StaffModel from '../models/staffModel.js';
 import StaffPortalModel, { INVOICE_STATUSES } from '../models/staffPortalModel.js';
@@ -496,7 +497,8 @@ export const createOutlet = async (req, res) => {
     try {
         const body = req.body || {};
         const outletName = text(body.outletName).replace(/\s+/g, ' ');
-        const outletErpId = text(body.outletErpId);
+        // EVEREST (NEEVAN) staff: the outlet's ERP ID + "NEEV".
+        const outletErpId = withOutletErpSuffix(text(body.outletErpId), await outletErpSuffixForStaff(req.staffId));
         const contactNumber = text(body.contactNumber);
         const whatsappNumber = text(body.whatsappNumber) || contactNumber;
         const address = text(body.address);

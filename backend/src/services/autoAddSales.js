@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { outletErpMatchKey } from '../utils/outletErpId.js';
 import StaffModel from '../models/staffModel.js';
 import CompanyModel from '../models/companyModel.js';
 import DeliveryBoyModel from '../models/deliveryBoyModel.js';
@@ -82,9 +83,10 @@ export async function findOutlet(task, detail) {
          ORDER BY sc.id`,
         [task.marketing_staff_id, task.company_id, task.company_id]
     );
-    const erp = plain(detail.outletErpId);
+    // EVEREST (NEEVAN) outlets end in NEEV; the PDF prints the plain ERP ID.
+    const erp = outletErpMatchKey(detail.outletErpId);
     const name = plain(detail.outletName);
-    let matches = erp ? outlets.filter((o) => plain(o.outlet_erp_id) === erp) : [];
+    let matches = erp ? outlets.filter((o) => outletErpMatchKey(o.outlet_erp_id) === erp) : [];
     if (!matches.length && name) matches = outlets.filter((o) => plain(o.outlet_name) === name);
     if (!matches.length) {
         const label = `${detail.outletName || ''}${detail.outletErpId ? ` (${detail.outletErpId})` : ''}`.trim();
