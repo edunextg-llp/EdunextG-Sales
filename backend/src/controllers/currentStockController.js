@@ -2,6 +2,7 @@ import DmsStockModel from '../models/dmsStockModel.js';
 import PhysicalStockModel from '../models/physicalStockModel.js';
 import { calculateAvailableStockPieces } from '../utils/stockCalculations.js';
 import { lotPrices, reconcileLots } from '../utils/stockLots.js';
+import { isFreeGoodsErp } from '../utils/freeGoods.js';
 
 const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const roundQuantity = (value) => Math.round((Number(value) + Number.EPSILON) * 10000) / 10000;
@@ -217,6 +218,8 @@ export const getCurrentStock = async (req, res) => {
         }
 
         const items = buildCurrentStockDiff(physicalItems, dmsItems)
+            // is_free: free goods (ERP ID ending -FREE) - own stock, no purchase value. Pages show them as FREE.
+            .map((item) => ({ ...item, is_free: isFreeGoodsErp(item.product_erp_id) }))
             .sort((left, right) => String(left.product_erp_id || '').localeCompare(String(right.product_erp_id || '')));
         const summary = buildCurrentStockSummary(items);
         const physicalFileNames = [...new Set(physicalImports.map((entry) => entry.file_name).filter(Boolean))];

@@ -511,6 +511,8 @@ export const getPhysicalStockForCompany = async (req, res) => {
                 : null;
             return {
                 ...dmsItem,
+                // Free goods (ERP ID ending -FREE): pages show them as FREE.
+                is_free: isFreeGoodsErp(key),
                 price_per_piece: effectivePricePerPiece,
                 mrp: effectiveMrp,
                 physical_stock: physicalStock,

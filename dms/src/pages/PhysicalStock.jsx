@@ -5,7 +5,7 @@ import { COMPANY_TYPES, ConfirmDialog, EditDialog, ExcelButton, Field, PageHeade
 import ItemPicker from "../components/purchase/ItemPicker";
 import { physicalStockByAssignment } from "../menu";
 import { downloadExcel, fileSafe } from "../utils/excel";
-import { erpKey, isFreeGoodsErp, qty, rupees, showDate, todayLocal } from "../utils/purchaseCalc";
+import { erpKey, qty, rupees, showDate, todayLocal } from "../utils/purchaseCalc";
 
 // Physical Stock: count what is on the shelf, laid out like Add Purchase.
 // Company comes first and its type (Distributor / CNF) is filled in from it.
@@ -1281,7 +1281,7 @@ export default function PhysicalStock({ user }) {
                         <td className="max-w-72">
                           <div className="truncate font-medium">
                             {it.variant_name || it.product_name}
-                            {isFreeGoodsErp(it.product_erp_id) && <span className="badge badge-success badge-xs ml-2 align-middle font-semibold">FREE</span>}
+                            {it.is_free && <span className="badge badge-success badge-xs ml-2 align-middle font-semibold">FREE</span>}
                           </div>
                           <div className="truncate text-xs text-base-content/55">
                             <span className="font-mono">{it.product_erp_id}</span>
