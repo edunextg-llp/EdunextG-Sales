@@ -34,7 +34,8 @@ const parseWeeklySchedule = (value) => {
 
 // Copied outlet ERP ID = source ERP ID + company code.
 // Code = first 4 letters of the company name (EVEREST -> EVER). When another company starts with the
-// same 4 letters, the one with an extra part adds its first 2 letters: EVEREST (NEEVAN) -> EVERNE.
+// same 4 letters, the one with an extra part adds its first 2 letters. Fixed codes come first:
+// EVEREST (NEEVAN) -> NEEV (e.g. outlet 10234 -> 10234NEEV).
 const alnumUpper = (value) => String(value || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/[^a-z0-9]/gi, "").toUpperCase();
 const companyNameParts = (name) => {
@@ -44,8 +45,11 @@ const companyNameParts = (name) => {
   const extra = bracket ? bracket[1] : main.split(/\s+/).slice(1).join("");
   return { base: alnumUpper(main.split(/\s+/)[0] || main).slice(0, 4), extra: alnumUpper(extra) };
 };
+const FIXED_COMPANY_ERP_CODES = { NEEVAN: "NEEV", NEVAN: "NEEV" };
 const companyErpCode = (name, allCompanyNames = []) => {
   const { base, extra } = companyNameParts(name);
+  const fixed = Object.keys(FIXED_COMPANY_ERP_CODES).find((word) => extra === word || alnumUpper(name).endsWith(word));
+  if (fixed) return FIXED_COMPANY_ERP_CODES[fixed];
   if (!base) return "COPY";
   const own = alnumUpper(name);
   const shared = allCompanyNames.some((other) => alnumUpper(other) !== own && companyNameParts(other).base === base);
