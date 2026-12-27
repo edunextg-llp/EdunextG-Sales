@@ -5,6 +5,7 @@ import PhysicalStockModel from '../models/physicalStockModel.js';
 import DmsStockModel from '../models/dmsStockModel.js';
 import { recordAssignmentProgress } from './physicalStockAssignmentController.js';
 import { lotKey } from '../utils/stockLots.js';
+import { isFreeGoodsErp } from '../utils/freeGoods.js';
 
 
 const HEADER_ALIASES = {
@@ -479,8 +480,19 @@ export const getPhysicalStockForCompany = async (req, res) => {
                 item,
             ])
         );
+        // Free goods (ASSAM TEA CORPORATION): an item bought only as free goods (ERP-FREE) is
+        // listed once. Its paid item, known only from the item master (never purchased or
+        // counted), is left out instead of showing as "Not counted".
+        const listedErps = new Set(dmsProducts.map((p) => String(p.product_erp_id || '').trim().toLowerCase()));
+        const purchasedErps = new Set(dmsItemsRows.map((d) => String(d.product_erp_id || '').trim().toLowerCase()));
+        const shownProducts = dmsProducts.filter((p) => {
+            const key = String(p.product_erp_id || '').trim().toLowerCase();
+            if (isFreeGoodsErp(key) || !listedErps.has(`${key}-free`)) return true;
+            return purchasedErps.has(key) || physicalByErp.has(key);
+        });
+
         // 6. Merge: each product + its physical stock status
-        const items = dmsProducts.map((dmsItem) => {
+        const items = shownProducts.map((dmsItem) => {
             const key = String(dmsItem.product_erp_id || '').trim().toLowerCase();
             const physItem = physicalByErp.get(key) || null;
             const effectivePricePerPiece = Number(dmsItem.price_per_piece)

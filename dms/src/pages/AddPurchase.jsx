@@ -4,7 +4,7 @@ import { apiFetch } from "../auth";
 import { COMPANY_TYPES, ExcelButton, Field, readJson, useCompanies, useFlash } from "../components/ui";
 import { downloadExcel, fileSafe } from "../utils/excel";
 import PurchaseEntry from "../components/purchase/PurchaseEntry";
-import { DMS_STOCK_TEMPLATE_URL, DRAFT_KEY, loadDraft, qty, rupees, showDate, todayLocal } from "../utils/purchaseCalc";
+import { DMS_STOCK_TEMPLATE_URL, DRAFT_EVENT, DRAFT_KEY, loadDraft, qty, rupees, showDate, todayLocal } from "../utils/purchaseCalc";
 
 // "Add Purchase" (was "Item List"): saved DMS stock purchases + new purchase entry.
 // Same endpoints as the main site's Item List page (frontend/src/layouts/dms-stock).
@@ -198,6 +198,21 @@ export default function AddPurchase() {
   // A saved draft (refresh mid-entry, or "edit invoice" from Purchase History) opens the entry screen.
   const [entryDraft, setEntryDraft] = useState(() => loadDraft());
   const [entryOpen, setEntryOpen] = useState(() => Boolean(loadDraft()));
+  // Bumped when a new draft arrives, so the entry screen starts again from it.
+  const [entryKey, setEntryKey] = useState(0);
+
+  // This page stays mounted as a tab: pick up an invoice opened from Purchase History.
+  useEffect(() => {
+    const reload = () => {
+      const draft = loadDraft();
+      if (!draft) return;
+      setEntryDraft(draft);
+      setEntryOpen(true);
+      setEntryKey((k) => k + 1);
+    };
+    window.addEventListener(DRAFT_EVENT, reload);
+    return () => window.removeEventListener(DRAFT_EVENT, reload);
+  }, []);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [imports, setImports] = useState([]);
@@ -299,6 +314,7 @@ export default function AddPurchase() {
       <div data-theme="dms" className="bg-transparent text-base-content">
         <div className="mx-auto max-w-7xl">
           <PurchaseEntry
+            key={entryKey}
             companies={companies}
             draft={entryDraft}
             onClose={closeEntry}

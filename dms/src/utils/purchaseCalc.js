@@ -215,6 +215,46 @@ export const loadDraft = () => {
   }
 };
 
+// Add Purchase stays mounted as a tab, so a draft written elsewhere (Purchase History's
+// "Edit") is announced with this event and Add Purchase reloads it.
+export const DRAFT_EVENT = "dms-purchase-draft";
+
+// Lines added on Add Purchase that are not on the server yet (only kept in the draft).
+export const unsavedLines = (draft) =>
+  (Array.isArray(draft?.pendingItems) ? draft.pendingItems : []).filter((l) => !l.sourceDmsItemId);
+
+const sameInvoice = (a, b) =>
+  String(a?.manualCompanyId || "") === String(b?.manualCompanyId || "") &&
+  String(a?.manualSellerId || "") === String(b?.manualSellerId || "") &&
+  String(a?.manualInvoiceNumber || "").trim().toLowerCase() === String(b?.manualInvoiceNumber || "").trim().toLowerCase();
+
+/**
+ * Opens a saved invoice in Add Purchase. Lines already added to the same invoice but not
+ * saved yet are kept. Returns an error message instead when Add Purchase holds unsaved
+ * lines of another invoice (they would be lost).
+ */
+export function openInvoiceDraft(next) {
+  const current = loadDraft();
+  const pending = unsavedLines(current);
+  if (pending.length && !sameInvoice(current, next)) {
+    return `Add Purchase has ${pending.length} unsaved item${pending.length === 1 ? "" : "s"}${
+      current?.manualInvoiceNumber ? ` for invoice ${current.manualInvoiceNumber}` : ""
+    }. Save or discard them first.`;
+  }
+  // An unsaved line that replaced a saved one (same item, MRP and free / paid) wins over it.
+  const keep = sameInvoice(current, next) ? pending : [];
+  const lineKey = (l) =>
+    `${String(l.productErpId || "").trim().toLowerCase()}|${(Math.round((Number(l.mrp) || 0) * 100) / 100).toFixed(2)}|${l.isFree ? "free" : "paid"}`;
+  const replaced = new Set(keep.map(lineKey));
+  const draft = {
+    ...next,
+    pendingItems: [...(next.pendingItems || []).filter((l) => !replaced.has(lineKey(l))), ...keep],
+  };
+  localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+  window.dispatchEvent(new Event(DRAFT_EVENT));
+  return "";
+}
+
 // ---- display helpers ----
 
 export const rupees = (value, decimals = 2) =>

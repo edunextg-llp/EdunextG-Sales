@@ -5,7 +5,7 @@ import { apiFetch } from "../auth";
 import { COMPANY_TYPES, ExcelButton, Field, PageHeader, readJson, useCompanies, useFlash } from "../components/ui";
 import { downloadExcel, fileSafe } from "../utils/excel";
 import { visibleMenu } from "../menu";
-import { DRAFT_KEY, qty, rupees, showDate } from "../utils/purchaseCalc";
+import { openInvoiceDraft, qty, rupees, showDate } from "../utils/purchaseCalc";
 
 // Saved purchase invoices (DMS stock imports). "Edit" opens the invoice in Add Purchase.
 // Same data as the main site's DMS Purchase History page.
@@ -381,18 +381,18 @@ export default function PurchaseHistory({ user }) {
       const res = await apiFetch(`/staff/dms-stock?importId=${invoice.id}`);
       const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || "Could not open the invoice.");
-      localStorage.setItem(
-        DRAFT_KEY,
-        JSON.stringify({
-          manualCompanyId: String(invoice.company_id),
-          manualSellerId: String(invoice.seller_id),
-          manualUploadDate: invoice.upload_date,
-          manualInvoiceNumber: invoice.invoice_number || "",
-          selectedSellerItemId: "",
-          manualItem: null,
-          pendingItems: (data.items || []).map(toEntryLine),
-        })
-      );
+      // Keeps lines already added (not saved yet) to this invoice on Add Purchase.
+      const problem = openInvoiceDraft({
+        manualCompanyId: String(invoice.company_id),
+        manualSellerId: String(invoice.seller_id),
+        manualUploadDate: invoice.upload_date,
+        manualInvoiceNumber: invoice.invoice_number || "",
+        selectedSellerItemId: "",
+        manualItem: null,
+        pendingItems: (data.items || []).map(toEntryLine),
+      });
+      if (problem) throw new Error(problem);
+      setOpening(null);
       navigate("/add-purchase");
     } catch (err) {
       showFlash(false, err.message);
