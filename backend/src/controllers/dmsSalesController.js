@@ -743,6 +743,10 @@ export const createSale = async (req, res) => {
         if (!invoiceNumber) throw httpError(400, 'Enter the invoice number.');
         const saleDate = isoDate(req.body?.saleDate) || todayIst();
         if (saleDate > todayIst()) throw httpError(400, 'The bill date cannot be in the future.');
+        // Only an admin can make a backdated bill; everyone else bills today.
+        if (saleDate < todayIst() && req.user?.role !== 'admin') {
+            throw httpError(403, 'Only an admin can make a bill with an earlier date.');
+        }
         const [dup] = await db.execute('SELECT id FROM dms_sales WHERE company_id = ? AND invoice_number = ?', [companyId, invoiceNumber]);
         if (dup.length) throw httpError(409, `Invoice ${invoiceNumber} already exists for ${company.name}.`);
         // Also not a number already used on an Add Sales bill (the old system).
@@ -937,6 +941,51 @@ export const addPayment = async (req, res) => {
 };
 
 // Cancel a bill: its stock goes back to the lots it came from.
+// Admin: delete a bill for good. An active bill's stock is put back first (a cancelled bill's
+// already was). The distributor order / outlet requisition it was made from can be billed
+// again. Its lines and payments go with it (ON DELETE CASCADE).
+export const deleteSale = async (req, res) => {
+    const connection = await db.getConnection();
+    try {
+        const id = parseId(req.params.id);
+        await connection.beginTransaction();
+        const [rows] = await connection.execute(
+            'SELECT s.*, c.name AS company_name FROM dms_sales s LEFT JOIN companies c ON c.id = s.company_id WHERE s.id = ? FOR UPDATE',
+            [id || 0]
+        );
+        const sale = rows[0];
+        if (!sale) throw httpError(404, 'Sale not found.');
+        if (sale.status !== 'cancelled') {
+            const [items] = await connection.execute(
+                `SELECT product_erp_id, product_name, variant_name, qty, rate, mrp, batch_number,
+                        DATE_FORMAT(expiry_date, '%Y-%m-%d') AS expiry_date
+                 FROM dms_sale_items WHERE sale_id = ?`,
+                [id]
+            );
+            await PhysicalStockModel.restoreStockForCompany(connection, sale.company_name, items, `DMS Sale ${sale.invoice_number} deleted`);
+        }
+        await connection.execute(
+            "UPDATE distributor_orders SET status = 'approved', dms_sale_id = NULL WHERE dms_sale_id = ? AND status = 'billed'",
+            [id]
+        );
+        await connection.execute(
+            `UPDATE purchase_requisitions SET status = 'approved', invoiced_dms_sale_id = NULL, invoiced_at = NULL
+             WHERE invoiced_dms_sale_id = ? AND status = 'invoiced'`,
+            [id]
+        );
+        await connection.execute('DELETE FROM dms_sales WHERE id = ?', [id]);
+        await connection.commit();
+        return res.json({
+            message: `Invoice ${sale.invoice_number} deleted${sale.status === 'cancelled' ? '' : '; stock put back'}.`,
+        });
+    } catch (error) {
+        await connection.rollback().catch(() => {});
+        return sendError(res, error, 'Unable to delete the bill.');
+    } finally {
+        connection.release();
+    }
+};
+
 export const cancelSale = async (req, res) => {
     const connection = await db.getConnection();
     try {

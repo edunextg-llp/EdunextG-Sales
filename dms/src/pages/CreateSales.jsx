@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { MdAdd, MdEdit, MdPrint, MdRefresh, MdSearch } from "react-icons/md";
+import { MdAdd, MdDeleteOutline, MdEdit, MdPrint, MdRefresh, MdSearch } from "react-icons/md";
 import { apiFetch } from "../auth";
 import { CompanyPicker, ConfirmDialog, ExcelButton, Field, PageHeader, readJson, useCompanies, useFlash } from "../components/ui";
 import SalesInvoiceDialog from "../components/sales/SalesInvoiceDialog";
@@ -72,6 +72,8 @@ export default function CreateSales({ user }) {
   const [editingSaleDate, setEditingSaleDate] = useState("");
   const [roundingSale, setRoundingSale] = useState(null);
   const [restoringPaise, setRestoringPaise] = useState(false);
+  const [deletingSale, setDeletingSale] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [invoiceSettingsCompanyId, setInvoiceSettingsCompanyId] = useState(null);
 
   // Company: its distributors and outlets.
@@ -191,7 +193,8 @@ export default function CreateSales({ user }) {
       setLocationName(String(savedBuyer.location_name || "").trim());
     }
     setBuyerId(String(savedBuyer.id));
-    setSaleDate(pendingDraft.sale_date);
+    // Only an admin can bill on an earlier date: others' drafts continue on today.
+    setSaleDate(isAdmin ? pendingDraft.sale_date : todayLocal());
     setBillNumber(pendingDraft.invoice_number || "");
     setBillRequisition("");
     setActiveDraft(pendingDraft);
@@ -314,7 +317,7 @@ export default function CreateSales({ user }) {
           invoiceNumber: String(invoiceNumber || "").trim(),
           // A distributor order's DRQ number: the server marks that order billed with this bill.
           requisitionNumber: String(requisitionNumber || "").trim() || undefined,
-          saleDate,
+          saleDate: isAdmin ? saleDate : todayLocal(),
           draftId: session?.id,
           draftRevision: session?.revision,
           lines: lineItems
@@ -407,6 +410,23 @@ export default function CreateSales({ user }) {
       show(false, err.message);
     } finally {
       setRestoringPaise(false);
+    }
+  };
+
+  // Admin: delete a bill for good (an active bill's stock is put back first).
+  const deleteSale = async () => {
+    setDeleteBusy(true);
+    try {
+      const response = await apiFetch(`/staff/dms-sales/${deletingSale.id}`, { method: "DELETE" });
+      const body = await readJson(response);
+      if (!response.ok) throw new Error(body.error || "Could not delete the bill.");
+      show(true, body.message);
+      void loadSales();
+    } catch (err) {
+      show(false, err.message);
+    } finally {
+      setDeletingSale(null);
+      setDeleteBusy(false);
     }
   };
 
@@ -640,7 +660,17 @@ export default function CreateSales({ user }) {
           )}
         </div>
         <Field label="Date" required className="w-40">
-          <input type="date" className="input input-sm w-full" max={todayLocal()} disabled={!ready} value={saleDate} onChange={(e) => setSaleDate(e.target.value)} />
+          {/* Backdated bills: admin only (the server checks this too). */}
+          <input
+            type="date"
+            className="input input-sm w-full"
+            min={isAdmin ? undefined : todayLocal()}
+            max={todayLocal()}
+            disabled={!ready || !isAdmin}
+            title={isAdmin ? undefined : "Only an admin can choose an earlier date."}
+            value={isAdmin ? saleDate : todayLocal()}
+            onChange={(e) => setSaleDate(e.target.value)}
+          />
         </Field>
         <button type="button" className="btn btn-primary btn-sm" disabled={!ready || openingDraft !== null} onClick={openBill}>
           <MdAdd size={18} /> Create Bill
@@ -799,6 +829,11 @@ export default function CreateSales({ user }) {
                         <button type="button" className="btn btn-ghost btn-xs" title="Print / PDF" onClick={() => openPrint(s.id)}>
                           <MdPrint size={15} /> Print
                         </button>
+                        {isAdmin && (
+                          <button type="button" className="btn btn-ghost btn-xs text-error" title="Delete this bill" onClick={() => setDeletingSale(s)}>
+                            <MdDeleteOutline size={15} /> Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -838,6 +873,15 @@ export default function CreateSales({ user }) {
         <Suspense fallback={<p role="status">Loading invoice editor…</p>}>
           <CnfInvoicePrintDialog key={invoiceSettingsCompanyId} companyId={invoiceSettingsCompanyId} onClose={() => setInvoiceSettingsCompanyId(null)} />
         </Suspense>
+      )}
+      {deletingSale && (
+        <ConfirmDialog title="Delete this bill?" confirmLabel="Delete bill" busy={deleteBusy}
+          onCancel={() => setDeletingSale(null)} onConfirm={deleteSale}>
+          Bill {deletingSale.invoice_number} ({deletingSale.buyer_name}, {rupees(deletingSale.total_amount)}) and its payments
+          will be deleted for good.
+          {deletingSale.status === "cancelled" ? " It is cancelled, so its stock is already back." : " Its stock will be put back."}{" "}
+          A requisition it was made from can be billed again. This can't be undone.
+        </ConfirmDialog>
       )}
       {roundingSale && (
         <ConfirmDialog title="Remove invoice round-off" confirmLabel="Remove round-off" busy={restoringPaise}

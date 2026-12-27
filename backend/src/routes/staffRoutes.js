@@ -214,6 +214,7 @@ router.post('/dms-sales/:id/restore-paise', requireRole('admin'), dmsSales.resto
 router.post('/dms-sales', requirePermission('create_sales'), dmsSales.createSale);
 router.post('/dms-sales/:id/payments', requirePermission('create_sales'), dmsSales.addPayment);
 router.post('/dms-sales/:id/cancel', requirePermission('create_sales'), dmsSales.cancelSale);
+router.delete('/dms-sales/:id', requireRole('admin'), dmsSales.deleteSale);
 // DMS Sales > Free Goods (setting schemes: admin only; Add Sales reads the running ones).
 router.get('/free-goods/active', freeGoods.getActiveSchemes);
 router.get('/free-goods/items', requireRole('admin'), freeGoods.getItems);
