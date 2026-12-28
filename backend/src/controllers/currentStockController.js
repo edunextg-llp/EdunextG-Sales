@@ -1,7 +1,7 @@
 import DmsStockModel from '../models/dmsStockModel.js';
 import PhysicalStockModel from '../models/physicalStockModel.js';
 import { calculateAvailableStockPieces } from '../utils/stockCalculations.js';
-import { lotPrices, reconcileLots } from '../utils/stockLots.js';
+import { lotPrices, lotPurchasePrice, reconcileLots } from '../utils/stockLots.js';
 import { isFreeGoodsErp } from '../utils/freeGoods.js';
 
 const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -102,7 +102,11 @@ export function buildCurrentStockDiff(physicalItems = [], dmsItems = []) {
         // its own selling prices. They add up to the current stock.
         const prices = { mrp, retail_price: dms.retail_price, wholesale_price: dms.wholesale_price, price_lines: dms.price_lines };
         const lots = reconcileLots(physical.mrp_lines, totalCurrentStockInPcs, mrp)
-            .map((lot) => ({ ...lot, ...lotPrices(lot, prices) }));
+            .map((lot) => ({
+                ...lot,
+                ...lotPrices(lot, prices),
+                purchase_price: lotPurchasePrice(lot, { price_lines: dms.price_lines, price_per_piece: pricePerPiece }),
+            }));
 
         return {
             product_erp_id: physical.product_erp_id || dms.product_erp_id,

@@ -141,6 +141,11 @@ function getSettlementTotals(rows) {
   }, { settled: 0, settledCount: 0, pending: 0, pendingCount: 0 });
 }
 
+// A settled cheque collection moves to Cheque Settlement and stays on credit until the bank clears it.
+const CHEQUE_STATUS_LABELS = { pending: "Cheque pending", settled: "Settled", bounced: "Cheque bounced" };
+const CHEQUE_STATUS_COLORS = { pending: "warning", settled: "success", bounced: "error" };
+const settledLabel = (row) => CHEQUE_STATUS_LABELS[row.cheque_status] || "Settled";
+
 const INVOICE_TYPE_LABELS = { taken_bill: "Out Bill", delivery: "Same Day" };
 
 // Opens a printable report of the given collection rows; "Save as PDF" in the print dialog downloads it.
@@ -170,6 +175,7 @@ function downloadCollectionReport(rows, filename, title) {
       collected: formatCurrency(row.amount),
       balance: formatCurrency(getBalanceAfter(row)),
       settled: Boolean(row.settled_at),
+      status: row.settled_at ? settledLabel(row) : "Pending",
       raw: row,
     });
   });
@@ -252,7 +258,7 @@ function downloadCollectionReport(rows, filename, title) {
                 <td class="num"><%= row.invoiceAmt %></td>
                 <td class="num"><%= row.collected %></td>
                 <td class="num"><%= row.balance %></td>
-                <td><span class="status <%= row.settled ? "settled" : "pending" %>"><%= row.settled ? "Settled" : "Pending" %></span></td>
+                <td><span class="status <%= row.settled ? "settled" : "pending" %>"><%= row.status %></span></td>
               </tr>
             <% }); %>
             <tr class="total-row">
@@ -673,7 +679,7 @@ function DBCollection() {
                         <TableCell align="right">{formatCurrency(getBalanceAfter(row))}</TableCell>
                         <TableCell align="center">
                           {row.settled_at ? (
-                            <Chip label="Settled" color="success" size="small" variant="outlined" />
+                            <Chip label={settledLabel(row)} color={CHEQUE_STATUS_COLORS[row.cheque_status] || "success"} size="small" variant="outlined" />
                           ) : (
                             <MDButton color="success" size="small" variant="gradient" disabled={settlingId !== null}
                               onClick={() => requestSettlement(row)}>
@@ -865,7 +871,9 @@ function DBCollection() {
               : PAYMENT_LABELS[confirmSettle?.row?.payment_mode] || confirmSettle?.row?.payment_mode} · {confirmSettle?.row?.invoice_number || `BP${confirmSettle?.row?.sale_id}`}
           </MDTypography>
           <MDTypography variant="caption" color="text" display="block" mt={1}>
-            This settlement will be recorded as a payment and cannot be undone here.
+            {confirmSettle?.row?.payment_mode === "cheque" && confirmSettle?.details?.settleMode !== "cash"
+              ? "The cheque will go to Cheque Settlement. The bill stays on credit until the cheque is settled there."
+              : "This settlement will be recorded as a payment and cannot be undone here."}
           </MDTypography>
         </DialogContent>
         <DialogActions>

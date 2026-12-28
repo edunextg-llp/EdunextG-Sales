@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { lotKey, lotLabel, lotPrice, takeFromLots } from "utils/stockLots";
+import { lotKey, lotLabel, lotPrice, minOwnPrice, takeFromLots } from "utils/stockLots";
 import {
   Alert, Autocomplete, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControl, Grid, Icon, MenuItem, Select, Tab, Tabs,
@@ -109,6 +109,7 @@ function PurchaseRequisition() {
   const [selectedItem, setSelectedItem] = useState(null);
   const [quantity, setQuantity] = useState("");
   const [priceType, setPriceType] = useState("retail");
+  const [ownPrice, setOwnPrice] = useState("");
   const [items, setItems] = useState([]);
   const [result, setResult] = useState("");
   const [savedRequisitions, setSavedRequisitions] = useState([]);
@@ -345,10 +346,12 @@ function PurchaseRequisition() {
   // SIL staff only work today's day and its outlets; the Day field is locked below.
   const selectedCompanyName = companies.find((row) => String(row.id) === String(companyId))?.name;
   const isSilCompany = String(selectedCompanyName || "").trim().toUpperCase() === "SIL";
-  // SALONI requisitions use Retail Price only (the server enforces this too).
+  // SALONI requisitions use the Retail Price or the staff member's own price, not below the
+  // purchase price (the server enforces this too).
   const isRetailOnly = String(selectedCompanyName || "").trim().toUpperCase() === "SALONI";
   useEffect(() => {
-    if (isRetailOnly) setPriceType("retail");
+    setPriceType("retail");
+    setOwnPrice("");
   }, [isRetailOnly]);
   useEffect(() => {
     if (!isStaff || !staffId || !isSilCompany) return;
@@ -378,6 +381,11 @@ function PurchaseRequisition() {
     return () => { stale = true; };
   }, [isStaff, companyId, outletId]);
 
+  // Lowest own price for the lots the entered quantity will come from (the first lot until then).
+  const ownPriceMinimum = minOwnPrice(
+    takeFromLots((selectedItem?.lots || []).map((lot) => ({ ...lot })), Number(quantity) || 1).taken.map(({ lot }) => lot)
+  );
+
   const addItem = () => {
     if (!selectedItem) return alert("Select an available item.");
     const qty = Number(quantity);
@@ -401,6 +409,15 @@ function PurchaseRequisition() {
     // MRP), one line per lot at that lot's MRP and rate.
     const lots = (selectedItem.lots || []).map((lot) => ({ ...lot }));
     const { taken } = takeFromLots(lots, qty);
+    const isOwnPrice = !freeItem && isRetailOnly && priceType === "custom";
+    if (isOwnPrice) {
+      const minimum = minOwnPrice(taken.map(({ lot }) => lot));
+      if (!/^\d+(\.\d{1,2})?$/.test(ownPrice.trim()) || Number(ownPrice) <= 0) {
+        return alert("Enter your own price with at most two decimal places.");
+      }
+      if (!minimum) return alert("The purchase price of this item is missing. Use the Retail Price or ask the office to update it.");
+      if (Number(ownPrice) < minimum) return alert(`Your price can't be less than the purchase price of ₹${minimum.toFixed(2)}.`);
+    }
     const lines = taken.length
       ? taken.map(({ lot, qty: lotQty }) => ({
         ...base,
@@ -408,13 +425,14 @@ function PurchaseRequisition() {
         batchNumber: lot.batchNumber || "",
         expiryDate: lot.expiryDate || "",
         quantity: lotQty,
-        rate: freeItem ? 0 : Number(lotPrice(lot, priceType) || rate || 0),
+        rate: freeItem ? 0 : isOwnPrice ? Number(ownPrice) : Number(lotPrice(lot, priceType) || rate || 0),
         fromLot: true,
       }))
       : [{ ...base, quantity: qty, rate: Number(rate || 0) }];
     setItems((prev) => [...prev.filter((row) => row.productErpId !== selectedItem.product_erp_id), ...lines]);
     setSelectedItem(null);
     setQuantity("");
+    setOwnPrice("");
   };
 
   const save = async () => {
@@ -437,6 +455,7 @@ function PurchaseRequisition() {
             productErpId: item.productErpId,
             quantity: item.quantity,
             priceType: item.priceType,
+            customPrice: item.priceType === "custom" ? item.rate : undefined,
             // The lot this line is for; the server takes it first.
             mrp: item.fromLot ? item.mrp : undefined,
             batchNumber: item.batchNumber,
@@ -653,6 +672,7 @@ function PurchaseRequisition() {
                   onChange={(_, value) => {
                     setSelectedItem(value);
                     setQuantity("");
+                    setOwnPrice("");
                   }}
                   getOptionLabel={(o) => o.product_name || ""}
                   renderOption={(props, option) => (
@@ -668,12 +688,26 @@ function PurchaseRequisition() {
               </Grid>
               <Grid item xs={6} md={3}>
                 <FormControl fullWidth>
-                  <Select value={priceType} onChange={(e) => setPriceType(e.target.value)} disabled={isRetailOnly} sx={{ height: 44 }}>
+                  <Select value={priceType} onChange={(e) => setPriceType(e.target.value)} sx={{ height: 44 }}>
                     <MenuItem value="retail">Retail Price</MenuItem>
-                    {!isRetailOnly && <MenuItem value="wholesale">Wholesale Price</MenuItem>}
+                    {isRetailOnly
+                      ? <MenuItem value="custom">Own Price</MenuItem>
+                      : <MenuItem value="wholesale">Wholesale Price</MenuItem>}
                   </Select>
                 </FormControl>
               </Grid>
+              {isRetailOnly && priceType === "custom" && (
+                <Grid item xs={12} md={2} order={{ md: 1 }}>
+                  <MDInput
+                    label="Own price per pc (before GST)"
+                    type="number"
+                    fullWidth
+                    value={ownPrice}
+                    onChange={(e) => setOwnPrice(e.target.value)}
+                    inputProps={{ min: 0, step: "0.01" }}
+                  />
+                </Grid>
+              )}
               <Grid item xs={12} md={2}>
                 <MDButton color="info" variant="outlined" fullWidth onClick={addItem}>
                   <Icon sx={{ mr: 0.5 }}>add</Icon> Add Product
@@ -687,6 +721,9 @@ function PurchaseRequisition() {
                 <Chip size="small" variant="outlined" label={`Variant: ${selectedItem.variant_name || "—"}`} />
                 <Chip size="small" variant="outlined" label={`MRP: ${selectedItem.mrp ?? "—"}`} />
                 <Chip size="small" color="success" variant="outlined" label={`In stock: ${selectedItem.total_current_stock_in_pcs}`} />
+                {isRetailOnly && priceType === "custom" && ownPriceMinimum > 0 && (
+                  <Chip size="small" color="warning" variant="outlined" label={`Lowest own price: ₹${ownPriceMinimum.toFixed(2)}`} />
+                )}
                 {(selectedItem.lots || []).length > 1 && (
                   <MDTypography variant="caption" color="text" sx={{ width: "100%" }}>
                     Sells in this order (earliest expiry, then lowest MRP):{" "}
@@ -728,7 +765,7 @@ function PurchaseRequisition() {
                       </TableCell>
                       <TableCell>{item.available}</TableCell>
                       <TableCell>{item.quantity}</TableCell>
-                      <TableCell>{item.priceType}</TableCell>
+                      <TableCell>{item.priceType === "custom" ? "own price" : item.priceType}</TableCell>
                       <TableCell>{item.rate}</TableCell>
                       <TableCell>{(item.quantity * item.rate).toFixed(2)}</TableCell>
                       <TableCell>

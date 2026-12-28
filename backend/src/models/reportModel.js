@@ -155,8 +155,8 @@ class ReportModel {
                         COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN COALESCE(pay.upi_amount, 0) ELSE 0 END), 0) AS total_delivered_upi,
                         COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN COALESCE(pay.cheque_amount, 0) ELSE 0 END), 0) AS total_delivered_cheque,
                         COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN COALESCE(pay.collection_amount, 0) ELSE 0 END), 0) AS total_delivered_collection,
-                        COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN LEAST(GREATEST(price - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0), 0), COALESCE(credit.credit_balance, 0)) ELSE 0 END), 0) AS total_delivered_credit,
-                        COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN GREATEST(price - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0) - LEAST(GREATEST(price - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0), 0), COALESCE(credit.credit_balance, 0)), 0) ELSE 0 END), 0) AS total_delivered_outstanding,
+                        COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN LEAST(GREATEST(price + bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0), 0), COALESCE(credit.credit_balance, 0)) ELSE 0 END), 0) AS total_delivered_credit,
+                        COALESCE(SUM(CASE WHEN packaging_status = 'delivered' THEN GREATEST(price + bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0) - LEAST(GREATEST(price + bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(pay.collection_amount, 0), 0), COALESCE(credit.credit_balance, 0)), 0) ELSE 0 END), 0) AS total_delivered_outstanding,
                         COALESCE(SUM(paid_amount), 0) AS total_paid,
                         COALESCE(SUM(balance_amount), 0) AS total_outstanding
                  FROM staff_sales ss
@@ -399,6 +399,7 @@ class ReportModel {
                     DATE_FORMAT(sp.payment_date, '%Y-%m-%d') AS payment_date,
                     sp.payment_mode, sp.amount, sp.reference_no,
                     DATE_FORMAT(sp.reference_date, '%Y-%m-%d') AS reference_date,
+                    DATE_FORMAT(sp.collected_date, '%Y-%m-%d') AS collected_date,
                     ss.id AS sale_id, ss.invoice_number,
                     sc.outlet_name, sc.outlet_erp_id, sc.location_name,
                     ${companyId ? 'selected_company.name' : "COALESCE(outlet_staff_company.company_names, sale_company.name, 'N/A')"} AS company_name,
@@ -501,6 +502,7 @@ class ReportModel {
                     sp.cash_details,
                     sp.reference_no,
                     DATE_FORMAT(sp.reference_date, '%Y-%m-%d') AS reference_date,
+                    DATE_FORMAT(sp.collected_date, '%Y-%m-%d') AS collected_date,
                     ss.id AS sale_id,
                     ss.invoice_number,
                     sc.outlet_name,
@@ -523,6 +525,39 @@ class ReportModel {
              ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'}
                  sp.payment_mode IN ('cash', 'upi', 'cheque')${staffFilter.sql}${companyFilter.sql}
              ORDER BY sp.payment_date DESC, sp.id DESC`,
+            [...dateWhere.params, ...staffFilter.params, ...companyFilter.params]
+        );
+        return toNumberRows(rows);
+    }
+
+    // Cheques collected in these dates that the bank has not cleared yet (Payment > Cheque Settlement).
+    // Collection reports show them as "Cheque pending"; they are never part of a collected total.
+    static async getPendingChequeCollection(startDate, endDate, staffId = null, companyId = null) {
+        const dateWhere = ReportModel.buildDateWhere('cs.collected_date', startDate, endDate);
+        const staffFilter = staffId ? { sql: ' AND sale_staff.id = ?', params: [staffId] } : { sql: '', params: [] };
+        const companyFilter = ReportModel.buildSalesCompanyFilter(companyId);
+        const [rows] = await db.execute(
+            `SELECT cs.id AS cheque_id, cs.sale_id, cs.amount, COALESCE(cs.collector_name, (SELECT st.name FROM staff st WHERE st.id = cs.collector_staff_id)) AS collector_name,
+                    DATE_FORMAT(cs.collected_date, '%Y-%m-%d') AS collected_date,
+                    cs.cheque_no AS reference_no,
+                    DATE_FORMAT(cs.cheque_date, '%Y-%m-%d') AS reference_date,
+                    ss.invoice_number, sc.outlet_name, sc.outlet_erp_id, sc.location_name,
+                    sale_staff.id AS staff_id, sale_staff.name AS staff_name,
+                    COALESCE(staff_company.company_names, sale_company.name, 'N/A') AS company_name
+             FROM cheque_settlements cs
+             INNER JOIN staff_sales ss ON ss.id = cs.sale_id
+             LEFT JOIN staff_counters sc ON sc.id = ss.outlet_id
+             LEFT JOIN staff sale_staff ON sale_staff.id = ss.staff_id
+             LEFT JOIN companies sale_company ON sale_company.id = sale_staff.company_id
+             LEFT JOIN (
+                 SELECT sc_map.staff_id,
+                        GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ') AS company_names
+                 FROM staff_companies sc_map
+                 INNER JOIN companies c ON c.id = sc_map.company_id
+                 GROUP BY sc_map.staff_id
+             ) staff_company ON staff_company.staff_id = sale_staff.id
+             ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} cs.status = 'pending'${staffFilter.sql}${companyFilter.sql}
+             ORDER BY cs.collected_date DESC, cs.id DESC`,
             [...dateWhere.params, ...staffFilter.params, ...companyFilter.params]
         );
         return toNumberRows(rows);
@@ -854,7 +889,7 @@ class ReportModel {
             sql: `SELECT sale_id, amount, credit_date FROM (
                      SELECT ss.id AS sale_id, credit.credit_date,
                             LEAST(
-                                GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                                GREATEST(ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
                                 COALESCE(credit.credit_balance, 0)
                             ) AS amount
                      FROM staff_sales ss
@@ -1102,8 +1137,19 @@ class ReportModel {
         return toNumberRows(rows);
     }
 
+    // Cheques to take to the bank, aliased "sp" for the queries below. Uncleared cheques come from
+    // Cheque Settlement with a negative id, so a bank deposit never confuses them with a payment id.
+    // Cheques settled there have already cleared; other sale_payments cheques predate it.
+    static BANK_CHEQUES_SQL = `(
+        SELECT id, sale_id, payment_date, reference_date, reference_no, amount
+        FROM sale_payments WHERE payment_mode = 'cheque' AND cheque_settlement_id IS NULL
+        UNION ALL
+        SELECT -id, sale_id, collected_date, cheque_date, cheque_no, amount
+        FROM cheque_settlements WHERE status = 'pending'
+    )`;
+
     static async getPendingCheques({ search = '', storeName = '', alarmOnly = true, dueByToday = false, companyId = null } = {}) {
-        const conditions = ["sp.payment_mode = 'cheque'", ReportModel.getUndepositedChequeNotExistsSql()];
+        const conditions = [ReportModel.getUndepositedChequeNotExistsSql()];
         const params = [];
         const companyFilter = ReportModel.buildSalesCompanyFilter(companyId);
 
@@ -1140,7 +1186,7 @@ class ReportModel {
                             THEN 'alarm'
                         ELSE 'upcoming'
                     END AS report_status
-             FROM sale_payments sp
+             FROM ${ReportModel.BANK_CHEQUES_SQL} sp
              JOIN staff_sales ss ON sp.sale_id = ss.id
              LEFT JOIN staff_counters sc ON ss.outlet_id = sc.id
              LEFT JOIN staff s ON ss.staff_id = s.id
@@ -1166,12 +1212,11 @@ class ReportModel {
                             THEN 'clearing_done'
                         ELSE 'bank_submitted'
                     END AS report_status
-             FROM sale_payments sp
+             FROM ${ReportModel.BANK_CHEQUES_SQL} sp
              JOIN staff_sales ss ON sp.sale_id = ss.id
              LEFT JOIN staff_counters sc ON ss.outlet_id = sc.id
              LEFT JOIN staff s ON ss.staff_id = s.id
-             ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} sp.payment_mode = 'cheque'
-               AND ${ReportModel.getUndepositedChequeNotExistsSql()}
+             ${dateWhere.sql ? `${dateWhere.sql} AND` : 'WHERE'} ${ReportModel.getUndepositedChequeNotExistsSql()}
              ORDER BY sp.reference_date ASC, sp.id DESC`,
             dateWhere.params
         );
@@ -1272,16 +1317,16 @@ class ReportModel {
         const [rows] = await db.execute(
             `SELECT ss.id AS sale_id, ss.sticker_number, ss.invoice_number, ss.sale_date,
                     ss.price, COALESCE(cancelled.cancelled_amount, 0) AS cancelled_amount,
-                    GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0), 0) AS effective_price,
+                    GREATEST(ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0), 0) AS effective_price,
                     COALESCE(pay.collection_amount, 0) AS collection_amount,
                     LEAST(
-                        GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                        GREATEST(ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
                         COALESCE(credit.credit_balance, 0)
                     ) AS credit_amount,
                     GREATEST(
-                        ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0)
+                        ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0)
                         - LEAST(
-                            GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                            GREATEST(ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
                             COALESCE(credit.credit_balance, 0)
                         ), 0
                     ) AS outstanding_amount,
@@ -1363,6 +1408,7 @@ class ReportModel {
             deliveredCancellationDetails: () => ReportModel.getDeliveredCancellationDetails(startDate, endDate, companyId, staffId),
             deliveredOutstandingDetails: () => ReportModel.getDeliveredOutstandingDetails(startDate, endDate, companyId, staffId),
             todayCollectionSplit: () => ReportModel.getTodayCollectionSplit(startDate, endDate, companyId),
+            pendingChequeCollection: () => ReportModel.getPendingChequeCollection(startDate, endDate, staffId, companyId),
             todayCollectionEntries: () => ReportModel.getTodayCollectionEntries(startDate, endDate, companyId),
             billRangeSummary: () => ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'bill'),
             creditRangeSummary: () => ReportModel.getBillRangeSummary(startDate, endDate, companyId, staffId, 'credit'),

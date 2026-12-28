@@ -34,6 +34,7 @@ import DeliveryReport from "layouts/delivery-report";
 import AssignTask from "layouts/assign-task";
 import Delivered from "layouts/delivered";
 import DBCollection from "layouts/db-collection";
+import ChequeSettlement from "layouts/cheque-settlement";
 import ChalanAddSales from "layouts/chalan/add-sales";
 import ChalanPackagingDelivery from "layouts/chalan/packaging-delivery";
 import ChalanDelivery from "layouts/chalan/delivery";
@@ -642,6 +643,17 @@ const routes = [
         route: "/db-collection",
         component: <DBCollection />,
         allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
+        requiredPermission: "db_collection",
+      },
+      {
+        type: "collapse",
+        name: "Cheque Settlement",
+        key: "cheque-settlement",
+        icon: <Icon fontSize="small">fact_check</Icon>,
+        route: "/cheque-settlement",
+        component: <ChequeSettlement />,
+        allowedRoles: ["admin", "packaging_staff", "bawarchee_staff", "delivery_boy"],
+        // Whoever settles D.B. Collection also clears the cheques.
         requiredPermission: "db_collection",
       },
       {

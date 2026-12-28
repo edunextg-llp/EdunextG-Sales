@@ -2,6 +2,7 @@
 import PropTypes from "prop-types";
 import { useAuth } from "context/AuthContext";
 import { Badge, Icon } from "components/tw";
+import ChequeHistory from "components/ChequeHistory";
 
 import {
   PAYMENT_LABELS,
@@ -102,7 +103,7 @@ const ACTION_LABELS = {
 };
 
 function InvoiceDetails({ details, embedded = false }) {
-  const { sale, history, payments, cancellations, collections, takenBills, summary } = details;
+  const { sale, history, payments, cancellations, collections, takenBills, summary, cheques = [] } = details;
   // Who did what (names, roles, login IDs) is shown to Admin only.
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
@@ -282,6 +283,7 @@ function InvoiceDetails({ details, embedded = false }) {
                   {payment.reference_no
                     ? `${payment.reference_no}${payment.reference_date ? ` (${formatDate(payment.reference_date)})` : ""}`
                     : "—"}
+                  {payment.collected_date && <span className="block text-[11.5px] text-slate-500">Collected {formatDate(payment.collected_date)}</span>}
                   {payment.isCredit && payment.credit_days ? ` · ${payment.credit_days} days` : ""}
                 </td>
                 {isAdmin && (
@@ -299,6 +301,12 @@ function InvoiceDetails({ details, embedded = false }) {
           </MiniTable>
         ) : <p className="m-0 px-5 py-6 text-[13px] text-slate-400">No payments recorded yet.</p>}
       </Panel>
+
+      {cheques.length > 0 && (
+        <Panel title="Pending and Bounced Cheques" embedded={embedded}>
+          <div className="px-5 py-4"><ChequeHistory cheques={cheques} /></div>
+        </Panel>
+      )}
 
       {collections.length > 0 && (
         <Panel title="D.B. Collection Submissions" embedded={embedded}>

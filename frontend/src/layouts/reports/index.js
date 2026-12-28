@@ -39,6 +39,7 @@ const defaultReportData = {
   yearlyCollection: [],
   salesByPeriod: { weekly: [], monthly: [], quarterly: [], yearly: [] },
   chequeReports: [],
+  pendingChequeCollection: [],
   duesReport: [],
   staffSalesSummary: [],
   staffMonthlySales: [],
@@ -850,6 +851,37 @@ function Reports() {
                     </TableCell>
                     <TableCell align="right" sx={tableBodySx}>
                       {formatMoney(row.total_amount)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </ReportTable>
+          </Grid>
+
+          <Grid item xs={12}>
+            <ReportTable title="Cheque Pending - Collected, Not Settled (not in collection totals)" empty={!reportData.pendingChequeCollection.length} minWidth={980}>
+              <TableHead sx={{ display: "table-header-group" }}>
+                <TableRow>
+                  <TableCell sx={tableHeadSx}>Collected Date</TableCell>
+                  <TableCell sx={tableHeadSx}>Outlet</TableCell>
+                  <TableCell sx={tableHeadSx}>Invoice</TableCell>
+                  <TableCell sx={tableHeadSx}>Cheque No</TableCell>
+                  <TableCell sx={tableHeadSx}>Collector</TableCell>
+                  <TableCell align="right" sx={tableHeadSx}>
+                    Amount
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {reportData.pendingChequeCollection.map((row) => (
+                  <TableRow key={row.cheque_id}>
+                    <TableCell sx={tableBodySx}>{formatDate(row.collected_date)}</TableCell>
+                    <TableCell sx={tableBodySx}>{row.outlet_name}</TableCell>
+                    <TableCell sx={tableBodySx}>{row.invoice_number}</TableCell>
+                    <TableCell sx={tableBodySx}>{row.reference_no || "N/A"}</TableCell>
+                    <TableCell sx={tableBodySx}>{row.collector_name || "N/A"}</TableCell>
+                    <TableCell align="right" sx={tableBodySx}>
+                      {formatMoney(row.amount)}
                     </TableCell>
                   </TableRow>
                 ))}

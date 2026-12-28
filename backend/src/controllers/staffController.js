@@ -121,6 +121,7 @@ export const exportAreaDirectory = async (req, res) => {
     }
 };
 import PaymentModel from '../models/paymentModel.js';
+import { getSaleCheques } from '../utils/chequeLedger.js';
 import CompanyModel from '../models/companyModel.js';
 import DeliveryBoyModel from '../models/deliveryBoyModel.js';
 import ReportModel from '../models/reportModel.js';
@@ -3735,7 +3736,14 @@ export const downloadPaymentDetailsExcel = async (req, res) => {
             { header: 'Cash Details', key: 'cash_details_text', width: 42 },
             { header: 'Reference Number', key: 'reference_no', width: 20 },
             { header: 'Reference Date', key: 'reference_date', width: 15 },
+            { header: 'Cheque Collected Date', key: 'collected_date', width: 22 },
+            { header: 'Pending Cheque Amount', key: 'pending_amount', width: 24 },
         ];
+        // Uncleared cheques get their own amount column, so the Amount column still adds up to money received.
+        const pendingCheques = await ReportModel.getPendingChequeCollection(startDate || null, endDate || null, parsedStaffId, parsedCompanyId);
+        pendingCheques.forEach((cheque) => rows.push({
+            ...cheque, amount: null, pending_amount: cheque.amount, payment_mode: 'cheque pending', payment_date: null,
+        }));
         rows.forEach((row) => {
             let details = row.cash_details;
             if (typeof details === 'string') {
@@ -3759,7 +3767,8 @@ export const downloadPaymentDetailsExcel = async (req, res) => {
             cell.alignment = { vertical: 'middle', horizontal: 'center' };
         });
         sheet.getColumn('amount').numFmt = '₹#,##0.00';
-        sheet.autoFilter = { from: 'A1', to: 'M1' };
+        sheet.getColumn('pending_amount').numFmt = '₹#,##0.00';
+        sheet.autoFilter = { from: 'A1', to: 'O1' };
 
         const file = await workbook.xlsx.writeBuffer();
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -3861,9 +3870,10 @@ export const getTodayReport = async (req, res) => {
         return res.status(400).json({ error: 'Choose a valid report date.' });
     }
     try {
-        const [sales, payments] = await Promise.all([
+        const [sales, payments, pendingCheques] = await Promise.all([
             StaffModel.getAllSalesByDate(date, '', 'assignments'),
             ReportModel.getPaymentDetails(date, date),
+            ReportModel.getPendingChequeCollection(date, date),
         ]);
         const emptyTotals = () => ({ cash: 0, cheque: 0, upi: 0 });
         const totals = emptyTotals();
@@ -3902,7 +3912,7 @@ export const getTodayReport = async (req, res) => {
                 balance_amount: sale.balance_amount,
                 collections: rupees(bySale.get(String(sale.id)) || emptyTotals()),
             }));
-        return res.json({ bills, collections: rupees(totals) });
+        return res.json({ bills, collections: rupees(totals), pendingCheques });
     } catch (error) {
         console.error('Error fetching today report:', error);
         return res.status(500).json({ error: 'Unable to load Today Report.' });
@@ -3927,6 +3937,14 @@ export const getPaymentDetailsReport = async (req, res) => {
         const rows = await ReportModel.getPaymentDetails(
             startDate || null, endDate || null, parsedStaffId, parsedCompanyId
         );
+        // "Cheque pending" rows are flagged so they are shown but never added to a total.
+        if (req.query.pendingCheques === '1') {
+            const cheques = await ReportModel.getPendingChequeCollection(startDate || null, endDate || null, parsedStaffId, parsedCompanyId);
+            rows.unshift(...cheques.map((cheque) => ({
+                ...cheque, payment_id: `cheque-${cheque.cheque_id}`, payment_date: cheque.collected_date,
+                payment_mode: 'cheque', cheque_pending: true,
+            })));
+        }
         return res.status(200).json(rows);
     } catch (error) {
         console.error('Error fetching payment details report:', error);
@@ -4006,6 +4024,7 @@ async function buildSaleFullDetails(saleId) {
     const cancellations = await OrderCancellationModel.getBySaleId(saleId);
     const collections = await DeliveryCollectionModel.getBySaleId(saleId);
     const takenBills = await StaffModel.getTakenBillsForSale(saleId);
+    const cheques = await getSaleCheques(db, saleId);
 
     const price = parseFloat(sale.price) || 0;
     const paidAmount = parseFloat(sale.paid_amount) || 0;
@@ -4018,6 +4037,7 @@ async function buildSaleFullDetails(saleId) {
         cancellations,
         collections,
         takenBills,
+        cheques,
         summary: {
             price,
             paidAmount,
@@ -4276,10 +4296,12 @@ export const getSalePayments = async (req, res) => {
 
         res.status(200).json({
             payments,
+            cheques: await getSaleCheques(db, saleId),
             summary: {
                 price: parseFloat(sale.price),
                 effectivePrice: parseFloat(sale.effectivePrice),
                 cancelledAmount: parseFloat(sale.cancelledAmount),
+                bounceCharges: sale.bounceCharges,
                 paidAmount: parseFloat(sale.paid_amount),
                 balanceAmount: parseFloat(sale.balance_amount),
                 invoiceNumber: sale.invoice_number,
@@ -4386,7 +4408,9 @@ export const addSalePayment = async (req, res) => {
 
 
         res.status(201).json({
-            message: 'Payment recorded successfully',
+            message: result.chequePending
+                ? 'Cheque recorded. It stays on credit until it is settled in Cheque Settlement.'
+                : 'Payment recorded successfully',
             ...result,
         });
     } catch (error) {

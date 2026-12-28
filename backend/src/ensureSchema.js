@@ -892,6 +892,40 @@ export async function ensureSchema() {
         // Who settled a delivery / Out Bill collection into a payment (Today Collection report).
         await tryQuery(connection, 'ALTER TABLE sale_payments ADD COLUMN settled_by_type VARCHAR(20) NULL', 'settled_by_type on sale_payments');
         await tryQuery(connection, 'ALTER TABLE sale_payments ADD COLUMN settled_by_id INT NULL', 'settled_by_id on sale_payments');
+        // Cheque Settlement: a collected cheque waits here (still on the outlet's credit) until the bank
+        // clears it (it becomes a sale_payments cheque) or bounces it. See utils/chequeLedger.js.
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS cheque_settlements (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                sale_id INT NOT NULL,
+                collection_id INT NULL,
+                amount DECIMAL(10, 2) NOT NULL,
+                cheque_no VARCHAR(100) NULL,
+                cheque_date DATE NULL,
+                collected_date DATE NOT NULL,
+                collector_staff_id INT NULL,
+                collector_name VARCHAR(255) NULL,
+                status ENUM('pending', 'settled', 'bounced') NOT NULL DEFAULT 'pending',
+                settled_date DATE NULL,
+                settled_by_name VARCHAR(255) NULL,
+                bounced_date DATE NULL,
+                bounced_by_name VARCHAR(255) NULL,
+                bounce_reason VARCHAR(255) NULL,
+                bounce_charge DECIMAL(10, 2) NOT NULL DEFAULT 0,
+                created_by_name VARCHAR(255) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (sale_id) REFERENCES staff_sales(id) ON DELETE CASCADE,
+                INDEX idx_cheque_settlements_sale_status (sale_id, status),
+                INDEX idx_cheque_settlements_status_date (status, collected_date),
+                INDEX idx_cheque_settlements_collection (collection_id)
+            );
+        `);
+        await tryQuery(connection, 'ALTER TABLE sale_payments ADD COLUMN collected_date DATE NULL', 'collected_date on sale_payments');
+        await tryQuery(connection, 'ALTER TABLE sale_payments ADD COLUMN cheque_settlement_id INT NULL', 'cheque_settlement_id on sale_payments');
+        await tryQuery(connection, 'ALTER TABLE sale_payments ADD INDEX idx_sale_payments_cheque_settlement (cheque_settlement_id)', 'cheque settlement lookup on sale_payments');
+        // Bank charges for bounced cheques: owed on top of the bill, but not part of the sale value.
+        await tryQuery(connection, 'ALTER TABLE staff_sales ADD COLUMN bounce_charges DECIMAL(10, 2) NOT NULL DEFAULT 0', 'bounce_charges on staff_sales');
 
         await connection.query(`
             UPDATE sale_payments sp
@@ -2235,7 +2269,7 @@ export async function ensureSchema() {
                     SELECT SUM(sp.amount) FROM sale_payments sp
                     WHERE sp.sale_id = ss.id AND sp.payment_mode IN ('cash', 'upi', 'cheque')
                 ), 0),
-                balance_amount = GREATEST(0, ss.price - COALESCE((
+                balance_amount = GREATEST(0, ss.price + ss.bounce_charges - COALESCE((
                     SELECT SUM(sp.amount) FROM sale_payments sp
                     WHERE sp.sale_id = ss.id AND sp.payment_mode IN ('cash', 'upi', 'cheque')
                 ), 0))
@@ -2397,7 +2431,7 @@ export async function ensureSchema() {
                     SELECT SUM(sp.amount) FROM sale_payments sp
                     WHERE sp.sale_id = ss.id AND sp.payment_mode IN ('cash', 'upi', 'cheque')
                 ), 0),
-                balance_amount = GREATEST(0, ss.price - COALESCE((
+                balance_amount = GREATEST(0, ss.price + ss.bounce_charges - COALESCE((
                     SELECT SUM(oc.amount) FROM order_cancellations oc WHERE oc.sale_id = ss.id
                 ), 0) - COALESCE((
                     SELECT SUM(sp.amount) FROM sale_payments sp

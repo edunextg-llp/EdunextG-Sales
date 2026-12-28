@@ -32,6 +32,7 @@ router.get('/out-bills/requests', auth, takenBillRequests.getOutBillStatus);
 router.post('/out-bills/:saleId/return', auth, takenBillRequests.requestReturn);
 router.get('/out-bills', auth, staffMobile.getOutBills);
 router.post('/out-bills/:saleId/payments', auth, requireCreditPhoto, staffMobile.submitOutBillPayment);
+router.post('/out-bills/:saleId/split-payments', auth, staffDelivery.collectOutBillSplit);
 router.get('/collections', auth, staffMobile.getCollections);
 router.get('/areas', auth, staffMobile.getDayAreas);
 router.put('/areas', auth, staffMobile.updateDayAreas);

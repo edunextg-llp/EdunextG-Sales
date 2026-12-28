@@ -83,7 +83,7 @@ const MAIN_REPORT_SECTIONS = [
   "pendingChequeReports", "duesReport", "staffSalesSummary", "companySalesSummary",
   "deliveredCancellationDetails", "deliveredOutstandingDetails", "billRangeSummary", "creditRangeSummary",
 ].join(",");
-const COLLECTION_DATE_SECTIONS = "todayCollection,todayCollectionDetails,todayCollectionEntries,todayCollectionSplit";
+const COLLECTION_DATE_SECTIONS = "todayCollection,todayCollectionDetails,todayCollectionEntries,todayCollectionSplit,pendingChequeCollection";
 const TOTAL_COLLECTION_SECTIONS = "collectionByMode,collectionByCollector,staffCollectionByDate";
 const TOTAL_COLLECTION_PRINT_SECTIONS = "collectionByMode,collectionByCollector,staffCollectionByDate,collectionDetails";
 
@@ -655,6 +655,7 @@ function Dashboard() {
       todayCollection: data.todayCollection || [],
       todayCollectionDetails: data.todayCollectionDetails || [],
       todayCollectionEntries: data.todayCollectionEntries || [],
+      pendingChequeCollection: data.pendingChequeCollection || [],
       todayCollectionSplit: data.todayCollectionSplit || { new_bill_amount: 0, new_bill_count: 0, old_credit_amount: 0, old_credit_count: 0 },
     };
   };
@@ -1047,7 +1048,7 @@ function Dashboard() {
   };
 
   // Company-wise collection sheet: one table per company, Cash first, then UPI, then Cheque.
-  const writeCompanyCollectionPrintReport = (printWindow, entries, dateLabel, companyLabel) => {
+  const writeCompanyCollectionPrintReport = (printWindow, entries, dateLabel, companyLabel, pendingCheques = []) => {
     const MODES = [
       { key: "cash", label: "Cash" },
       { key: "upi", label: "UPI" },
@@ -1086,10 +1087,12 @@ function Dashboard() {
               const reference = row.reference_no
                 ? `<div class="sub">Ref: ${escapeHtml(row.reference_no)}${row.reference_date ? ` · ${escapeHtml(formatDate(row.reference_date))}` : ""}</div>`
                 : row.reference_date ? `<div class="sub">${escapeHtml(formatDate(row.reference_date))}</div>` : "";
+              const collected = row.collected_date
+                ? `<div class="sub">Collected: ${escapeHtml(formatDate(row.collected_date))}</div>` : "";
               return `
                 <tr>
                   <td class="center">${sr}</td>
-                  <td>${mode.label}${reference}</td>
+                  <td>${mode.label}${reference}${collected}</td>
                   <td>${escapeHtml(row.invoice_number || "-")}</td>
                   <td>${escapeHtml(row.outlet_name || "-")}${row.location_name ? `<div class="sub">${escapeHtml(row.location_name)}</div>` : ""}</td>
                   <td>${escapeHtml(row.collected_by || "-")}</td>
@@ -1201,6 +1204,39 @@ function Dashboard() {
               </tbody>
             </table>
           </section>` : ""}
+          ${pendingCheques.length ? `
+          <section class="company">
+            <h2>Cheque Pending — on credit, not in the totals above</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th class="center" style="width:44px">SR</th>
+                  <th>Company</th>
+                  <th style="width:130px">Invoice No.</th>
+                  <th>Outlet</th>
+                  <th style="width:150px">Cheque</th>
+                  <th style="width:150px">Collected By</th>
+                  <th class="right" style="width:120px">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pendingCheques.map((cheque, index) => `
+                <tr>
+                  <td class="center">${index + 1}</td>
+                  <td>${escapeHtml(cheque.company_name || "-")}</td>
+                  <td>${escapeHtml(cheque.invoice_number || "-")}</td>
+                  <td>${escapeHtml(cheque.outlet_name || "-")}</td>
+                  <td>${escapeHtml(cheque.reference_no || "-")}${cheque.reference_date ? `<div class="sub">${escapeHtml(formatDate(cheque.reference_date))}</div>` : ""}</td>
+                  <td>${escapeHtml(cheque.collector_name || "-")}</td>
+                  <td class="right">${money(cheque.amount)}</td>
+                </tr>`).join("")}
+                <tr class="company-total">
+                  <td colspan="6">Cheque Pending Total</td>
+                  <td class="right">${money(pendingCheques.reduce((sum, cheque) => sum + (Number(cheque.amount) || 0), 0))}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>` : ""}
           <script>window.onload = function () { window.print(); };</script>
         </body>
       </html>`);
@@ -1226,7 +1262,8 @@ function Dashboard() {
         printWindow,
         data.todayCollectionEntries || [],
         formatDate(collectionPrintDate),
-        selectedSalesCompanyName
+        selectedSalesCompanyName,
+        data.pendingChequeCollection || []
       );
     } catch (error) {
       console.error("Error printing company collection report:", error);
@@ -1629,6 +1666,17 @@ function Dashboard() {
                 <div className="space-y-3 px-2 pt-1">
                   <CollectionSplit split={collectionDateReportData.todayCollectionSplit} />
                   <PaymentModeDonut data={todayCollectionPieData} />
+                  {(collectionDateReportData.pendingChequeCollection || []).length > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900">
+                      <b>Cheque pending (on credit, not counted above)</b>
+                      {collectionDateReportData.pendingChequeCollection.map((cheque) => (
+                        <span key={cheque.cheque_id} className="flex justify-between gap-3">
+                          <span className="truncate">{cheque.outlet_name} · {cheque.invoice_number} · #{cheque.reference_no || "N/A"}</span>
+                          <b className="tabular-nums">{money(cheque.amount)}</b>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Panel>
 

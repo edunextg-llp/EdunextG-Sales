@@ -284,7 +284,7 @@ class StaffHandoverModel {
             `SELECT staff_id, COUNT(*) AS credit_bills, COALESCE(SUM(amount), 0) AS credit_amount FROM (
                  SELECT ss.staff_id,
                         LEAST(
-                            GREATEST(ss.price - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
+                            GREATEST(ss.price + ss.bounce_charges - COALESCE(cancelled.cancelled_amount, 0) - COALESCE(pay.collection_amount, 0), 0),
                             COALESCE(credit.credit_balance, 0)
                         ) AS amount
                  FROM staff_sales ss

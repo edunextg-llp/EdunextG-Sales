@@ -285,6 +285,9 @@ export default function TodayReport() {
       summary.getRow(1).font = { bold: true };
       summary.addRow([]);
       summary.addRow(["Includes all collections recorded on the selected date."]);
+      (report.pendingCheques || []).forEach((cheque) => summary.addRow([
+        date, `Cheque pending (not collected yet) - ${cheque.outlet_name || ""} ${cheque.invoice_number || ""} ${cheque.reference_no || ""}`, Number(cheque.amount) || 0,
+      ]));
       const dispatch = workbook.addWorksheet("Dispatch Reconciliation");
       dispatch.columns = [
         { header: "Report date", width: 14 }, { header: "Amount type", width: 34 },
@@ -372,6 +375,20 @@ export default function TodayReport() {
                   </div>
                 ))}
               </dl>
+              {report.pendingCheques?.length > 0 && (
+                <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+                  <h3 className="m-0 text-sm font-semibold text-amber-950">
+                    Cheque pending: {money(report.pendingCheques.reduce((sum, cheque) => sum + (Number(cheque.amount) || 0), 0))} (not in the totals above)
+                  </h3>
+                  <ul className="m-0 mt-1 list-none p-0 text-sm text-amber-950">
+                    {report.pendingCheques.map((cheque) => (
+                      <li key={cheque.cheque_id}>
+                        {cheque.outlet_name || "—"} · {cheque.invoice_number} · Cheque {cheque.reference_no || "N/A"} · <strong className="tabular-nums">{money(cheque.amount)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </section>
             <section className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Status guide">
               <h2 className="col-span-full m-0 mb-1 text-sm font-semibold text-slate-600">Status guide · bill counts (click to filter)</h2>

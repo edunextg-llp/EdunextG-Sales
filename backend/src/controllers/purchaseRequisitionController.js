@@ -5,7 +5,7 @@ import PurchaseRequisitionModel from '../models/purchaseRequisitionModel.js';
 import StaffModel from '../models/staffModel.js';
 import { getOverdueOutlets } from '../models/overdueSaleRequestModel.js';
 import { buildCurrentStockDiff } from './currentStockController.js';
-import { takeFromLots } from '../utils/stockLots.js';
+import { minSellingPrice, takeFromLots } from '../utils/stockLots.js';
 import { activeSchemesFor, freeFor } from './freeGoodsController.js';
 import { isFreeGoodsErp } from '../utils/freeGoods.js';
 
@@ -19,7 +19,8 @@ const indiaWeekday = () => new Intl.DateTimeFormat('en-US', {
 }).format(new Date());
 
 const isSilCompany = (company) => String(company?.name || '').trim().toUpperCase() === 'SIL';
-// SALONI requisitions are billed at Retail Price only (no Wholesale option).
+// SALONI requisitions are billed at the Retail Price or the staff member's own price, which can't
+// be below the purchase price; it may be above the MRP (priceType 'custom' + customPrice). No Wholesale option.
 const RETAIL_ONLY_COMPANIES = new Set(['SALONI']);
 const isRetailOnlyCompany = (company) => RETAIL_ONLY_COMPANIES.has(String(company?.name || '').trim().toUpperCase());
 
@@ -152,13 +153,29 @@ export const create = async (req, res) => {
                     free_note: 'Free goods',
                 }));
             }
-            const priceType = !retailOnly && entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
+            const ownPrice = retailOnly && entry.priceType === 'custom' ? Number(entry.customPrice) : null;
+            if (ownPrice !== null) {
+                const fail = (message) => { throw Object.assign(new Error(message), { statusCode: 400 }); };
+                if (!Number.isFinite(ownPrice) || ownPrice <= 0 || Math.abs(ownPrice * 100 - Math.round(ownPrice * 100)) > 1e-6) {
+                    fail(`Enter your own price for ${entry.productErpId} with at most two decimal places.`);
+                }
+                const costs = taken.map(({ lot }) => Number(lot.purchase_price) || 0);
+                if (!costs.every((cost) => cost > 0)) {
+                    fail(`Purchase price is missing for ${entry.productErpId}, so your own price can't be used. Use the Retail Price or ask the office to update it.`);
+                }
+                const minimum = minSellingPrice(Math.max(...costs));
+                if (ownPrice < minimum) {
+                    fail(`Your price for ${entry.productErpId} can't be less than the purchase price of Rs. ${minimum.toFixed(2)}.`);
+                }
+            }
+            const priceType = ownPrice !== null ? 'custom'
+                : !retailOnly && entry.priceType === 'wholesale' ? 'wholesale' : 'retail';
             return taken.map(({ lot, qty }) => {
                 const preferredRate = priceType === 'wholesale' ? Number(lot.wholesale_price) : Number(lot.retail_price);
                 const alternateRate = priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price);
-                // Retail-only companies (SALONI) bill at the Retail price only: no Wholesale,
+                // SALONI bills at the staff member's own price or the Retail price: no Wholesale,
                 // Price per piece or DP fallback.
-                const rate = retailOnly
+                const rate = ownPrice !== null ? ownPrice : retailOnly
                     ? (Number(lot.retail_price) || Number(product.retail_price) || 0)
                     : (preferredRate
                         || alternateRate

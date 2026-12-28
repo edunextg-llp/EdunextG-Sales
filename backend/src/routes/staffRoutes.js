@@ -24,6 +24,7 @@ import * as pincodeController from '../controllers/pincodeController.js';
 import * as documentAssignments from '../controllers/documentAssignmentController.js';
 import * as takenBillRequests from '../controllers/takenBillRequestController.js';
 import { getCompanyInsights } from '../controllers/companyInsightsController.js';
+import * as chequeSettlements from '../controllers/chequeSettlementController.js';
 import * as staffHandovers from '../controllers/staffHandoverController.js';
 import { requireAnyPermission, requirePermission, requireRole, verifyTokenMiddleware } from '../middlewares/authMiddleware.js';
 
@@ -127,6 +128,12 @@ router.get('/credits/requests', takenBillRequests.listPending);
 router.put('/credits/requests/:id/review', takenBillRequests.review);
 router.get('/credits/:paymentId/remarks', staffController.getCreditRemarks);
 router.put('/credits/:paymentId/remarks', staffController.updateCreditRemarks);
+// Cheque Settlement: whoever settles D.B. Collection clears or bounces the cheques.
+router.get('/cheque-settlements', requirePermission('db_collection'), chequeSettlements.listCheques);
+router.put('/cheque-settlements/:id/settle', requirePermission('db_collection'), chequeSettlements.settleCheque);
+router.put('/cheque-settlements/:id/bounce', requirePermission('db_collection'), chequeSettlements.bounceCheque);
+router.put('/cheque-settlements/payments/:paymentId/bounce', requirePermission('db_collection'), chequeSettlements.bounceCheque);
+router.delete('/cheque-settlements/:id', requireAnyPermission('update_payment', 'db_collection'), chequeSettlements.deletePendingCheque);
 router.get('/bank-deposits', staffController.getBankDeposits);
 router.post('/bank-deposits', staffController.createBankDeposit);
 router.get('/bank-deposits/stores', staffController.searchDeliveredStores);

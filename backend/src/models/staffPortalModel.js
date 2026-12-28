@@ -34,20 +34,29 @@ const CREDIT_DUE_SQL = `
     ) child ON child.parent_credit_payment_id = credit.id
     WHERE credit.payment_mode = 'credit'
     GROUP BY credit.sale_id`;
-export const BALANCE_SQL = 'GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0))';
+export const BALANCE_SQL = 'GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0))';
 export const PENDING_SQL = `SELECT sale_id,
                             SUM(CASE WHEN payment_mode IN ('cash','upi','cheque') THEN amount ELSE 0 END) AS pending_amount,
                             COUNT(*) AS pending_count
-                     FROM delivery_boy_collections WHERE settled_at IS NULL GROUP BY sale_id`;
+                     FROM (
+                         SELECT sale_id, payment_mode, amount FROM delivery_boy_collections WHERE settled_at IS NULL
+                         UNION ALL
+                         SELECT sale_id, 'cheque', amount FROM cheque_settlements WHERE status = 'pending'
+                     ) waiting GROUP BY sale_id`;
 
-// Money (cash/UPI/cheque) already submitted for a sale and still waiting in
-// D.B. Collection. A pending Credit entry is not money, so it is not counted.
+// Money (cash/UPI/cheque) already submitted for a sale and still waiting in D.B. Collection,
+// or a cheque waiting for the bank in Cheque Settlement. A pending Credit entry is not money,
+// so it is not counted.
 export async function getPendingCollectedAmount(executor, saleId) {
     const [rows] = await executor.execute(
         `SELECT COALESCE(SUM(amount), 0) AS pending_amount
-         FROM delivery_boy_collections
-         WHERE sale_id = ? AND settled_at IS NULL AND payment_mode IN ('cash','upi','cheque')`,
-        [saleId]
+         FROM (
+             SELECT amount FROM delivery_boy_collections
+             WHERE sale_id = ? AND settled_at IS NULL AND payment_mode IN ('cash','upi','cheque')
+             UNION ALL
+             SELECT amount FROM cheque_settlements WHERE sale_id = ? AND status = 'pending'
+         ) waiting`,
+        [saleId, saleId]
     );
     return Number(rows[0]?.pending_amount) || 0;
 }
@@ -292,7 +301,21 @@ class StaffPortalModel {
      * D.B. Collection entry. The sale balance changes only when an admin settles it.
      */
     static async submitOutBillPayment(staffId, saleId, data) {
-        if (data.paymentMode === 'credit') throw new Error('TAKEN_BILL_ALREADY_CREDIT');
+        const { collectionIds, remainingBalance } = await StaffPortalModel.submitOutBillParts(staffId, saleId, [data]) || {};
+        if (!collectionIds) return null;
+        return {
+            collection: { id: collectionIds[0], sale_id: Number(saleId), amount: data.amount, status: 'pending' },
+            remainingBalance,
+        };
+    }
+
+    /**
+     * Same, for a payment made several ways at once (cash + UPI + cheque): every part becomes
+     * its own D.B. Collection entry, all or none. With requirePhoto, collecting less than the
+     * balance needs the invoice photo already saved on the server.
+     */
+    static async submitOutBillParts(staffId, saleId, parts, { requirePhoto = false } = {}) {
+        if (parts.some((part) => part.paymentMode === 'credit')) throw new Error('TAKEN_BILL_ALREADY_CREDIT');
         const connection = await db.getConnection();
         try {
             await connection.beginTransaction();
@@ -315,37 +338,38 @@ class StaffPortalModel {
             // Money already waiting in D.B. Collection can't be collected again.
             const pendingAmount = await getPendingCollectedAmount(connection, saleId);
             const remaining = Math.max(0, Math.round(((price ?? 0) - paid - pendingAmount) * 100) / 100);
-            if (data.paymentMode !== 'credit' && remaining <= 0.001) {
+            if (remaining <= 0.001) {
                 throw Object.assign(new Error('PAYMENT_ALREADY_PENDING'), { pendingAmount });
             }
-            if (!Number.isFinite(data.amount) || data.amount <= 0 || data.amount > remaining + 0.001) {
+            const collected = Math.round(parts.reduce((sum, part) => sum + part.amount, 0) * 100) / 100;
+            if (!parts.length || parts.some((part) => !Number.isFinite(part.amount) || part.amount <= 0) || collected > remaining + 0.001) {
                 throw Object.assign(new Error('EXCEEDS_BALANCE'), { remaining });
             }
-            if (data.paymentMode === 'credit' && bill.credit_amount > 0 && Math.abs(data.amount - remaining) > 0.001) {
-                throw new Error('FULL_CREDIT_BALANCE_REQUIRED');
+            if (requirePhoto && remaining - collected > 0.001 && !String(bill.credit_photo_url || '').trim()) {
+                throw new Error('INVOICE_PHOTO_REQUIRED');
             }
 
-            const [result] = await connection.execute(
-                `INSERT INTO delivery_boy_collections
-                 (sale_id, delivery_boy_id, staff_id, collector_type, payment_mode, amount, cash_details,
-                  reference_no, reference_date, credit_days, remarks, collection_source, settled_at)
-                 VALUES (?, NULL, ?, 'company_staff', ?, ?, NULL, ?, ?, ?, ?, 'taken_bill', NULL)`,
-                [
-                    saleId,
-                    staffId,
-                    data.paymentMode,
-                    data.amount,
-                    data.referenceNo ?? null,
-                    data.referenceDate ?? null,
-                    data.creditDays ?? null,
-                    `Staff app Out Bill payment for BP${saleId}`,
-                ]
-            );
+            const collectionIds = [];
+            for (const data of parts) {
+                const [result] = await connection.execute(
+                    `INSERT INTO delivery_boy_collections
+                     (sale_id, delivery_boy_id, staff_id, collector_type, payment_mode, amount, cash_details,
+                      reference_no, reference_date, credit_days, remarks, collection_source, settled_at)
+                     VALUES (?, NULL, ?, 'company_staff', ?, ?, NULL, ?, ?, NULL, ?, 'taken_bill', NULL)`,
+                    [
+                        saleId,
+                        staffId,
+                        data.paymentMode,
+                        data.amount,
+                        data.referenceNo ?? null,
+                        data.referenceDate ?? null,
+                        `Staff app Out Bill payment for BP${saleId}`,
+                    ]
+                );
+                collectionIds.push(result.insertId);
+            }
             await connection.commit();
-            return {
-                collection: { id: result.insertId, sale_id: Number(saleId), amount: data.amount, status: 'pending' },
-                remainingBalance: remaining,
-            };
+            return { collectionIds, collected, remainingBalance: remaining };
         } catch (error) {
             await connection.rollback();
             throw error;
@@ -476,6 +500,7 @@ class StaffPortalModel {
             `SELECT dbc.id, dbc.sale_id, CONCAT('BP', dbc.sale_id) AS bp_sale_id, dbc.payment_mode, dbc.amount,
                     dbc.reference_no, DATE_FORMAT(dbc.reference_date, '%Y-%m-%d') AS reference_date,
                     dbc.credit_days, dbc.collection_source,
+                    (SELECT cs.status FROM cheque_settlements cs WHERE cs.collection_id = dbc.id ORDER BY cs.id DESC LIMIT 1) AS cheque_status,
                     DATE_FORMAT(dbc.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
                     DATE_FORMAT(dbc.settled_at, '%Y-%m-%d %H:%i:%s') AS settled_at,
                     ss.invoice_number, sc.outlet_name, sc.outlet_erp_id

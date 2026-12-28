@@ -1,6 +1,7 @@
 // Payment > Update Payment: Tailwind CSS (no MUI). Sales, ledger, add / edit / delete payment, credit, cash notes,
 // cancellation and Excel logic unchanged.
 import CreditPhoto from "components/CreditPhoto";
+import ChequeHistory from "components/ChequeHistory";
 import { formatBytes, prepareUpload } from "utils/compressImage";
 import { Fragment, useState, useEffect, useRef, useCallback } from "react";
 import { notifySalesUpdated, useSalesPolling } from "utils/salesSync";
@@ -106,6 +107,8 @@ function UpdatePayment() {
   const [downloadingUnupdated, setDownloadingUnupdated] = useState(false);
   const [collectionDate, setCollectionDate] = useState(getTodayLocalDate());
   const [collectionEndDate, setCollectionEndDate] = useState(getTodayLocalDate());
+  const [cheques, setCheques] = useState([]);
+  const [deletingChequeId, setDeletingChequeId] = useState(null);
   const [paymentDetailRows, setPaymentDetailRows] = useState([]);
   const [collectionCompanyStaffId, setCollectionCompanyStaffId] = useState("");
   const [collectionCompanyId, setCollectionCompanyId] = useState("");
@@ -274,6 +277,7 @@ function UpdatePayment() {
       if (collectionCompanyId) {
         params.set("companyId", collectionCompanyId);
       }
+      params.set("pendingCheques", "1");
       const response = await fetch(`${API}/staff/reports/payments?${params.toString()}`);
       if (!response.ok) throw new Error("Unable to load payment update history");
       setPaymentDetailRows(await response.json());
@@ -569,6 +573,7 @@ function UpdatePayment() {
       if (response.ok) {
         const data = await response.json();
         setPayments(data.payments);
+        setCheques(data.cheques || []);
         setPaymentSummary(data.summary);
         setSalesData((prev) =>
           prev.map((sale) =>
@@ -599,6 +604,7 @@ function UpdatePayment() {
   const closePaymentDialog = () => {
     setPaymentDialogSale(null);
     setPayments([]);
+    setCheques([]);
     setPaymentSummary(null);
     setPaymentForm(emptyPaymentForm());
     setEditingPaymentId(null);
@@ -1174,6 +1180,7 @@ function UpdatePayment() {
       const parts = [];
       if (payment.reference_no) parts.push(`Cheque #${payment.reference_no}`);
       if (payment.reference_date) parts.push(`Date: ${toInputDate(payment.reference_date)}`);
+      if (payment.collected_date) parts.push(`Collected: ${toInputDate(payment.collected_date)}`);
       return parts.join(" · ") || "—";
     }
     if (payment.payment_mode === "credit" && payment.credit_days) {
@@ -1194,9 +1201,30 @@ function UpdatePayment() {
     return Math.max(0, Math.round((creditAmount - paidAgainstCredit) * 100) / 100);
   };
 
+  // Uncleared cheques are still owed (on credit) but can't be collected a second time.
+  const pendingChequeTotal = cheques
+    .filter((cheque) => cheque.status === "pending")
+    .reduce((sum, cheque) => sum + (Number(cheque.amount) || 0), 0);
+
+  const handleDeleteCheque = async (cheque) => {
+    if (!paymentDialogSale || deletingChequeId) return;
+    if (!window.confirm("Delete this pending cheque? The bill stays on credit.")) return;
+    setDeletingChequeId(cheque.id);
+    try {
+      const response = await fetch(`${API}/staff/cheque-settlements/${cheque.id}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Failed to delete the cheque.");
+      await fetchPaymentsForSale(paymentDialogSale.id);
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setDeletingChequeId(null);
+    }
+  };
+
   // Open balance this payment is measured against (editing adds back the payment's old amount).
   const getFormRemainingBalance = () => {
-    let remaining = paymentSummary?.balanceAmount ?? getRemainingBalance(paymentDialogSale);
+    let remaining = (Number(paymentSummary?.balanceAmount ?? getRemainingBalance(paymentDialogSale)) || 0) - pendingChequeTotal;
     if (editingPaymentId) {
       const oldPayment = payments.find((p) => p.id === editingPaymentId);
       if (oldPayment && ["cash", "upi", "cheque"].includes(oldPayment.payment_mode)) {
@@ -1249,7 +1277,7 @@ function UpdatePayment() {
       return null;
     }
 
-    let remaining = paymentSummary?.balanceAmount ?? getRemainingBalance(paymentDialogSale);
+    let remaining = (Number(paymentSummary?.balanceAmount ?? getRemainingBalance(paymentDialogSale)) || 0) - pendingChequeTotal;
 
     // If editing, add back the old amount of the payment we're editing so we don't overestimate
     if (editingPaymentId && ["cash", "upi", "cheque"].includes(paymentForm.paymentMode)) {
@@ -1361,6 +1389,7 @@ function UpdatePayment() {
         const outletName = paymentDialogSale.outlet_name || "the selected outlet";
 
         setPayments(data.payments);
+        setCheques(data.cheques || []);
         setPaymentSummary(data.summary);
         setEditingPaymentId(null);
         setActiveCreditPayment(null);
@@ -1379,7 +1408,9 @@ function UpdatePayment() {
         );
         setPaymentSuccessMessage(
           `${isEditing ? "Payment updated" : "Payment added"} successfully for ${outletName}.` +
-          (data.autoCreditAmount > 0
+          (data.chequePending
+            ? " The cheque stays on credit until it is settled in Cheque Settlement."
+            : data.autoCreditAmount > 0
             ? ` Remaining ₹${Number(data.autoCreditAmount).toFixed(2)} placed on 14-day credit from the payment date.`
             : "")
         );
@@ -1418,6 +1449,7 @@ function UpdatePayment() {
       if (response.ok) {
         const data = await response.json();
         setPayments(data.payments);
+        setCheques(data.cheques || []);
         setPaymentSummary(data.summary);
         if (editingPaymentId === payment.id) {
           cancelEditPayment();
@@ -1462,7 +1494,7 @@ function UpdatePayment() {
 
   const maxPayableOnEdit = (() => {
     if (!editingPaymentId || !paymentSummary) return dialogRemaining;
-    const price = parseFloat(paymentSummary.price) || 0;
+    const price = parseFloat(paymentSummary.effectivePrice ?? paymentSummary.price) || 0;
     const paidExcludingEdit = payments.reduce((sum, p) => {
       if (p.id === editingPaymentId) return sum;
       if (["cash", "upi", "cheque"].includes(p.payment_mode)) {
@@ -1470,7 +1502,7 @@ function UpdatePayment() {
       }
       return sum;
     }, 0);
-    return Math.max(0, Math.round((price - paidExcludingEdit) * 100) / 100);
+    return Math.max(0, Math.round((price - paidExcludingEdit - pendingChequeTotal) * 100) / 100);
   })();
 
   const topLevelPayments = payments.filter((payment) => !payment.parent_credit_payment_id);
@@ -1805,6 +1837,9 @@ function UpdatePayment() {
                 { label: "Sale ID", value: paymentDialogSale.sticker_number || "N/A" },
                 { label: "Invoice", value: paymentDialogSale.invoice_number || "N/A" },
                 { label: "Original price", value: `₹${Number(paymentSummary?.price ?? paymentDialogSale.price).toFixed(2)}` },
+                ...(Number(paymentSummary?.bounceCharges) > 0
+                  ? [{ label: "Bounce charge", value: `₹${Number(paymentSummary.bounceCharges).toFixed(2)}`, tone: "text-red-700" }]
+                  : []),
                 ...(Number(paymentSummary?.cancelledAmount ?? paymentDialogSale.cancelled_amount) > 0
                   ? [{
                     label: "Updated price",
@@ -1912,6 +1947,13 @@ function UpdatePayment() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {cheques.length > 0 && (
+              <div className="mb-5">
+                <h4 className="m-0 mb-2 text-[14px] font-semibold text-slate-900">Pending and Bounced Cheques</h4>
+                <ChequeHistory cheques={cheques} onDelete={handleDeleteCheque} deletingId={deletingChequeId} />
               </div>
             )}
 

@@ -229,6 +229,9 @@ export const enforceManagedUserApiScope = (req, res, next) => {
             permissions.has('add_item')
             || (method === 'GET' && permissions.has('item_list'))
         );
+    } else if (path === '/cheque-settlements' || path.startsWith('/cheque-settlements/')) {
+        // Update Payment users may delete a cheque they entered by mistake (checked on the route).
+        allowed = permissions.has('db_collection') || (method === 'DELETE' && permissions.has('update_payment'));
     } else if (path === '/bank-deposits' || path.startsWith('/bank-deposits/')) {
         allowed = permissions.has('bank_deposit');
     } else if (path.startsWith('/credits/')) {

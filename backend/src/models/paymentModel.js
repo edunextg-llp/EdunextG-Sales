@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import OrderCancellationModel from './orderCancellationModel.js';
+import { addPendingCheque, ensureOpenCredit, getPendingChequeAmount, getSaleCheques } from '../utils/chequeLedger.js';
 
 class PaymentModel {
     static validateCreditDays(paymentMode, creditDays) {
@@ -15,6 +16,7 @@ class PaymentModel {
                     sp.payment_mode, sp.amount, sp.collector_staff_id, collector.name AS collector_staff_name,
                     sp.collector_name, sp.reference_no, sp.cash_details,
                     DATE_FORMAT(sp.reference_date, '%Y-%m-%d') AS reference_date,
+                    DATE_FORMAT(sp.collected_date, '%Y-%m-%d') AS collected_date, sp.cheque_settlement_id,
                     sp.credit_days, sp.created_at, sp.updated_by_id, sp.updated_by_role,
                     sp.updated_by_name, sp.updated_by_employee_code
              FROM sale_payments sp
@@ -37,13 +39,18 @@ class PaymentModel {
         return parseFloat(rows[0].price);
     }
 
+    /** What the outlet owes for the bill in total: price − cancellations + bounced-cheque bank charges. */
     static async getEffectiveSalePrice(connection, saleId) {
-        const price = await PaymentModel.getSalePrice(connection, saleId);
-        if (price === null) {
+        const [rows] = await connection.execute(
+            'SELECT price, bounce_charges FROM staff_sales WHERE id = ?',
+            [saleId]
+        );
+        if (!rows.length) {
             return null;
         }
+        const owed = (parseFloat(rows[0].price) || 0) + (parseFloat(rows[0].bounce_charges) || 0);
         const totalCancelled = await OrderCancellationModel.getTotalCancelledAmount(connection, saleId);
-        return Math.max(0, Math.round((price - totalCancelled) * 100) / 100);
+        return Math.max(0, Math.round((owed - totalCancelled) * 100) / 100);
     }
 
     /** Sum of cash, UPI, and cheque only — credit does not count as paid. */
@@ -103,10 +110,12 @@ class PaymentModel {
 
         return {
             payments,
+            cheques: await getSaleCheques(db, saleId),
             summary: {
                 price: sale.price,
                 effectivePrice: sale.effectivePrice,
                 cancelledAmount: sale.cancelledAmount,
+                bounceCharges: sale.bounceCharges,
                 paidAmount: sale.paid_amount,
                 balanceAmount: sale.balance_amount,
                 saleId: sale.id,
@@ -116,8 +125,8 @@ class PaymentModel {
     }
 
     static async recalculateSaleTotals(connection, saleId) {
-        const price = await PaymentModel.getSalePrice(connection, saleId);
-        if (price === null) {
+        const effectivePrice = await PaymentModel.getEffectiveSalePrice(connection, saleId);
+        if (effectivePrice === null) {
             return;
         }
 
@@ -137,8 +146,6 @@ class PaymentModel {
             lastMode = payment.payment_mode;
         }
 
-        const totalCancelled = await OrderCancellationModel.getTotalCancelledAmount(connection, saleId);
-        const effectivePrice = Math.max(0, Math.round((price - totalCancelled) * 100) / 100);
         const balanceAmount = Math.max(0, Math.round((effectivePrice - paidAmount) * 100) / 100);
         const paymentMode =
             balanceAmount === 0
@@ -158,7 +165,7 @@ class PaymentModel {
     static async getSaleSummary(saleId) {
         const [rows] = await db.execute(
             `SELECT id, CONCAT('BP', id) AS bp_sale_id,
-                    price, paid_amount, balance_amount, invoice_number, packaging_status
+                    price, bounce_charges, paid_amount, balance_amount, invoice_number, packaging_status
              FROM staff_sales WHERE id = ?`,
             [saleId]
         );
@@ -168,10 +175,11 @@ class PaymentModel {
 
         const sale = rows[0];
         const price = parseFloat(sale.price) || 0;
+        const bounceCharges = sale.packaging_status === 'cancelled' ? 0 : parseFloat(sale.bounce_charges) || 0;
         const totalCancelled = sale.packaging_status === 'cancelled'
             ? price
             : await OrderCancellationModel.getTotalCancelledAmount(db, saleId);
-        const effectivePrice = Math.max(0, Math.round((price - totalCancelled) * 100) / 100);
+        const effectivePrice = Math.max(0, Math.round((price + bounceCharges - totalCancelled) * 100) / 100);
 
         let payments = [];
         try {
@@ -203,6 +211,7 @@ class PaymentModel {
                 price,
                 effectivePrice,
                 cancelledAmount: totalCancelled,
+                bounceCharges,
                 paid_amount: paidAmount,
                 balance_amount: Math.max(0, Math.round((effectivePrice - paidAmount) * 100) / 100),
                 payment_mode: lastMode,
@@ -219,6 +228,7 @@ class PaymentModel {
             price,
             effectivePrice,
             cancelledAmount: totalCancelled,
+            bounceCharges,
             paid_amount: paidAmount,
             balance_amount: balanceAmount,
             invoice_number: sale.invoice_number,
@@ -252,7 +262,15 @@ class PaymentModel {
             }
 
             const totalPaid = await PaymentModel.getTotalPaid(connection, saleId);
-            const remaining = Math.round((price - totalPaid) * 100) / 100;
+            // An uncleared cheque is still owed, but its amount can't be collected a second time.
+            const pendingCheques = await getPendingChequeAmount(connection, saleId);
+            const owed = Math.round((price - totalPaid) * 100) / 100;
+            const remaining = Math.max(0, Math.round((owed - pendingCheques) * 100) / 100);
+            if (pendingCheques > 0 && amount > remaining + 0.001) {
+                throw Object.assign(new Error(
+                    `A cheque of ₹${pendingCheques.toFixed(2)} on this bill is waiting in Cheque Settlement, so only ₹${remaining.toFixed(2)} more can be recorded. Settle it or mark it bounced first.`
+                ), { statusCode: 400 });
+            }
 
             if (paymentMode === 'credit') {
                 const [credits] = await connection.execute(
@@ -289,6 +307,24 @@ class PaymentModel {
                     err.remaining = creditRemaining;
                     throw err;
                 }
+            }
+
+            // A cheque is not money until the bank clears it: it waits in Cheque Settlement and the
+            // bill stays on credit (all of it when this is the first payment of a delivered bill).
+            if (paymentMode === 'cheque') {
+                await addPendingCheque(connection, {
+                    saleId,
+                    amount,
+                    chequeNo: referenceNo,
+                    chequeDate: referenceDate,
+                    collectedDate: paymentDate,
+                    collectorStaffId,
+                    collectorName,
+                    creditTarget: saleRows[0].packaging_status === 'delivered' && existingPayments.length === 0 ? owed : 0,
+                }, updatedBy || {});
+                await PaymentModel.recalculateSaleTotals(connection, saleId);
+                await connection.commit();
+                return { ...await PaymentModel.buildPaymentResponse(saleId), autoCreditAmount: 0, chequePending: true };
             }
 
             await connection.execute(
@@ -425,6 +461,17 @@ class PaymentModel {
                 throw err;
             }
 
+            const [currentRows] = await connection.execute(
+                'SELECT payment_mode, cheque_settlement_id FROM sale_payments WHERE id = ? AND sale_id = ?',
+                [paymentId, saleId]
+            );
+            if (currentRows[0]?.cheque_settlement_id) {
+                throw Object.assign(new Error('This cheque was settled in Cheque Settlement, so it cannot be edited here. Delete it to send it back to pending.'), { statusCode: 400 });
+            }
+            if (paymentMode === 'cheque' && currentRows[0] && currentRows[0].payment_mode !== 'cheque') {
+                throw Object.assign(new Error('To change this to a cheque, delete it and add the cheque as a new payment, so it goes to Cheque Settlement.'), { statusCode: 400 });
+            }
+
             // Exclude this payment from the sum to check remaining balance properly
             const [rows] = await connection.execute(
                 `SELECT COALESCE(SUM(amount), 0) AS total
@@ -433,7 +480,7 @@ class PaymentModel {
                 [saleId, paymentId]
             );
             const totalPaidWithoutThis = parseFloat(rows[0].total);
-            const remainingBase = price - totalPaidWithoutThis;
+            const remainingBase = price - totalPaidWithoutThis - await getPendingChequeAmount(connection, saleId);
             const remainingFloat = Math.round(remainingBase * 100) / 100;
 
             let checkAmount = amount;
@@ -494,24 +541,7 @@ class PaymentModel {
             await PaymentModel.recalculateSaleTotals(connection, saleId);
             await connection.commit();
 
-            const payments = await PaymentModel.getBySaleId(saleId);
-            const [saleRows] = await db.execute(
-                `SELECT id, CONCAT('BP', id) AS bp_sale_id,
-                        price, paid_amount, balance_amount
-                 FROM staff_sales WHERE id = ?`,
-                [saleId]
-            );
-
-            return {
-                payments,
-                summary: {
-                    price: parseFloat(saleRows[0].price),
-                    paidAmount: parseFloat(saleRows[0].paid_amount),
-                    balanceAmount: parseFloat(saleRows[0].balance_amount),
-                    saleId: saleRows[0].id,
-                    bpSaleId: saleRows[0].bp_sale_id,
-                },
-            };
+            return PaymentModel.buildPaymentResponse(saleId);
         } catch (error) {
             await connection.rollback();
             throw error;
@@ -546,6 +576,20 @@ class PaymentModel {
 
             const payment = existingRows[0];
 
+            // Deleting a settled cheque (or the credit it paid) undoes its settlement: back to pending.
+            const [chequeRows] = await connection.execute(
+                `SELECT DISTINCT cheque_settlement_id AS id FROM sale_payments
+                 WHERE sale_id = ? AND (id = ? OR parent_credit_payment_id = ?) AND cheque_settlement_id IS NOT NULL`,
+                [saleId, paymentId, paymentId]
+            );
+            for (const cheque of chequeRows) {
+                await connection.execute('DELETE FROM sale_payments WHERE cheque_settlement_id = ? AND sale_id = ?', [cheque.id, saleId]);
+                await connection.execute(
+                    "UPDATE cheque_settlements SET status = 'pending', settled_date = NULL, settled_by_name = NULL WHERE id = ?",
+                    [cheque.id]
+                );
+            }
+
             if (payment.payment_mode === 'credit') {
                 await connection.execute(
                     'DELETE FROM sale_payments WHERE parent_credit_payment_id = ? AND sale_id = ?',
@@ -557,6 +601,13 @@ class PaymentModel {
                 'DELETE FROM sale_payments WHERE id = ? AND sale_id = ?',
                 [paymentId, saleId]
             );
+            const pendingCheques = await getPendingChequeAmount(connection, saleId);
+            if (pendingCheques > 0) {
+                await ensureOpenCredit(connection, saleId, pendingCheques, {
+                    date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+                    remarks: 'On credit until the cheque is settled.',
+                });
+            }
 
             await PaymentModel.recalculateSaleTotals(connection, saleId);
             await connection.commit();

@@ -1525,6 +1525,11 @@ function CreditsPage() {
                             sx={{ color: "error.main", fontWeight: "bold" }}
                           >
                             ₹{Number(credit.balance_amount).toFixed(2)}
+                            {Number(credit.cheque_pending_amount) > 0 && (
+                              <span style={{ display: "block", fontSize: "0.7rem", color: "#b45309" }}>
+                                Cheque pending ₹{Number(credit.cheque_pending_amount).toFixed(2)}
+                              </span>
+                            )}
                           </TableCell>
                           <TableCell align="center">{formatDate(credit.sale_date)}</TableCell>
                           <TableCell align="center">

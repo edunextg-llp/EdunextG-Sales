@@ -2,6 +2,12 @@ import db from '../config/db.js';
 import PaymentModel from './paymentModel.js';
 import { getPendingCollectedAmount } from './staffPortalModel.js';
 import { actorParams, resolveCurrentActor } from '../utils/requestContext.js';
+import { addPendingCheque, allocateToCredits, getOpenCredits, getPendingChequeAmount } from '../utils/chequeLedger.js';
+
+// Uncleared cheques per bill: still owed, but already collected.
+const PENDING_CHEQUE_SQL = `SELECT sale_id, SUM(amount) AS total FROM cheque_settlements WHERE status = 'pending' GROUP BY sale_id`;
+// Where a submitted cheque stands in Cheque Settlement (pending / settled / bounced).
+const CHEQUE_STATUS_SQL = `(SELECT cs.status FROM cheque_settlements cs WHERE cs.collection_id = dbc.id ORDER BY cs.id DESC LIMIT 1)`;
 
 // Business date in India. Settled payments are dated with this instead of the
 // database's CURDATE(), which follows the DB server clock and can be a day off
@@ -67,7 +73,7 @@ class DeliveryCollectionModel {
 
     static async getBySaleForDeliveryBoy(deliveryBoyId, saleId) {
         const [rows] = await db.execute(
-            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, dbc.payment_mode, dbc.amount,
+            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, ${CHEQUE_STATUS_SQL} AS cheque_status, dbc.payment_mode, dbc.amount,
                     dbc.cash_details, dbc.reference_no,
                     DATE_FORMAT(dbc.reference_date, '%Y-%m-%d') AS reference_date,
                     dbc.credit_days, dbc.remarks,
@@ -90,7 +96,7 @@ class DeliveryCollectionModel {
 
     static async getForDeliveryBoy(deliveryBoyId) {
         const [rows] = await db.execute(
-            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, dbc.payment_mode, dbc.amount,
+            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, ${CHEQUE_STATUS_SQL} AS cheque_status, dbc.payment_mode, dbc.amount,
                     dbc.cash_details, dbc.reference_no,
                     DATE_FORMAT(dbc.reference_date, '%Y-%m-%d') AS reference_date,
                     dbc.credit_days, dbc.remarks,
@@ -113,7 +119,7 @@ class DeliveryCollectionModel {
     static async getOutstandingSalesForDeliveryBoy(deliveryBoyId, executor = db, companyStaff = false) {
         const [rows] = await executor.execute(
             `SELECT ss.id AS sale_id, ss.price, ss.paid_amount,
-                    GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)) AS balance_amount,
+                    GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0) - COALESCE(cheques.total, 0)) AS balance_amount,
                     COALESCE(credit_due.credit_amount, 0) AS credit_amount,
                     CASE WHEN assigned_bill.sale_id IS NOT NULL THEN 'taken_bill' ELSE 'delivery' END AS collection_source,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
@@ -136,6 +142,7 @@ class DeliveryCollectionModel {
              ) assigned_bill ON assigned_bill.sale_id = ss.id
              LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM sale_payments
                         WHERE payment_mode IN ('cash','upi','cheque') GROUP BY sale_id) paid ON paid.sale_id = ss.id
+             LEFT JOIN (${PENDING_CHEQUE_SQL}) cheques ON cheques.sale_id = ss.id
              LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM order_cancellations
                         GROUP BY sale_id) cancelled ON cancelled.sale_id = ss.id
              LEFT JOIN (
@@ -153,7 +160,7 @@ class DeliveryCollectionModel {
                  GROUP BY credit.sale_id
              ) credit_due ON credit_due.sale_id = ss.id
              WHERE (assigned_bill.sale_id IS NOT NULL OR ss.packaging_status = 'delivered')
-               AND GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)) > 0
+               AND GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0) - COALESCE(cheques.total, 0)) > 0
                -- Once a payment for the bill is waiting in D.B. Collection (taken bill or recent
                -- delivery), it drops off this list: only that payment can be edited, then final-submitted.
                AND NOT EXISTS (
@@ -164,12 +171,14 @@ class DeliveryCollectionModel {
                     ss.${companyStaff ? 'delivery_staff_id' : 'delivery_boy_id'} = ? AND NOT EXISTS (
                         SELECT 1 FROM delivery_boy_collections submitted
                         WHERE submitted.sale_id = ss.id
-                    ) AND EXISTS (
+                    ) AND (EXISTS (
                         SELECT 1 FROM staff_sale_status_history history
                         WHERE history.sale_id = ss.id AND history.status = 'delivered'
                           AND history.changed_at > NOW() - INTERVAL 1 DAY
                           AND history.changed_at <= NOW()
-                    )))
+                    )${companyStaff ? `
+                    -- Marketing staff: no 24-hour limit until a first payment or credit is recorded.
+                    OR NOT EXISTS (SELECT 1 FROM sale_payments recorded WHERE recorded.sale_id = ss.id)` : ''})))
              ORDER BY ss.sale_date ASC, ss.id ASC`,
             [deliveryBoyId, deliveryBoyId]
         );
@@ -314,7 +323,7 @@ class DeliveryCollectionModel {
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
                     ss.invoice_number, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id,
                     COALESCE(c.name, 'Company not assigned') AS company_name,
-                    GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)) AS max_amount,
+                    GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0) - COALESCE(cheques.total, 0)) AS max_amount,
                     COALESCE(credit_due.credit_amount, 0) AS credit_amount
              FROM delivery_boy_collections dbc
              INNER JOIN staff_sales ss ON ss.id = dbc.sale_id
@@ -323,6 +332,7 @@ class DeliveryCollectionModel {
              LEFT JOIN companies c ON c.id = s.company_id
              LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM sale_payments
                         WHERE payment_mode IN ('cash','upi','cheque') GROUP BY sale_id) paid ON paid.sale_id = ss.id
+             LEFT JOIN (${PENDING_CHEQUE_SQL}) cheques ON cheques.sale_id = ss.id
              LEFT JOIN (SELECT sale_id, SUM(amount) AS total FROM order_cancellations
                         GROUP BY sale_id) cancelled ON cancelled.sale_id = ss.id
              LEFT JOIN (
@@ -377,7 +387,8 @@ class DeliveryCollectionModel {
                  WHERE sale_id = ? AND id <> ? AND settled_at IS NULL`,
                 [collection.sale_id, collectionId]
             );
-            const remaining = Math.max(0, Math.round((price - paid - (Number(siblingRows[0]?.amount) || 0)) * 100) / 100);
+            const pendingCheques = await getPendingChequeAmount(connection, collection.sale_id);
+            const remaining = Math.max(0, Math.round((price - paid - pendingCheques - (Number(siblingRows[0]?.amount) || 0)) * 100) / 100);
             if (!Number.isFinite(data.amount) || data.amount <= 0 || data.amount > remaining + 0.001) {
                 throw Object.assign(new Error('EXCEEDS_BALANCE'), { remaining });
             }
@@ -438,7 +449,8 @@ class DeliveryCollectionModel {
         try {
             await connection.beginTransaction();
             const [rows] = await connection.execute(
-                `SELECT dbc.*, COALESCE(dboy.name, collector_staff.name) AS delivery_boy_name, ss.price
+                `SELECT dbc.*, DATE_FORMAT(dbc.created_at, '%Y-%m-%d') AS collected_date,
+                        COALESCE(dboy.name, collector_staff.name) AS delivery_boy_name, ss.price
                  FROM delivery_boy_collections dbc
                  LEFT JOIN delivery_boys dboy ON dboy.id = dbc.delivery_boy_id
                  LEFT JOIN staff collector_staff ON collector_staff.id = dbc.staff_id
@@ -534,7 +546,9 @@ class DeliveryCollectionModel {
                 [collection.sale_id]
             );
             const effectivePrice = await PaymentModel.getEffectiveSalePrice(connection, collection.sale_id);
-            const remainingSaleBalance = Math.max(0, effectivePrice - Number(paidRows[0].paid));
+            // Uncleared cheques stay owed (on credit) but are not collectable again.
+            const pendingCheques = await getPendingChequeAmount(connection, collection.sale_id);
+            const remainingSaleBalance = Math.max(0, Math.round((effectivePrice - Number(paidRows[0].paid) - pendingCheques) * 100) / 100);
             if (amount <= 0 || amount > remainingSaleBalance + 0.001) {
                 const error = new Error('COLLECTION_EXCEEDS_BALANCE');
                 error.remaining = remainingSaleBalance;
@@ -559,7 +573,20 @@ class DeliveryCollectionModel {
 
             let amountToApply = amount;
             let lastPaymentId = null;
-            if (collection.payment_mode === 'credit') {
+            if (collection.payment_mode === 'cheque') {
+                // Not a payment yet: it waits in Cheque Settlement and stays on the outlet's credit.
+                await addPendingCheque(connection, {
+                    saleId: collection.sale_id,
+                    collectionId,
+                    amount,
+                    chequeNo: collection.reference_no,
+                    chequeDate: collection.reference_date,
+                    collectedDate: collection.collected_date || paymentDate,
+                    collectorStaffId: collection.staff_id,
+                    collectorName: collection.delivery_boy_name,
+                }, settler);
+                amountToApply = 0;
+            } else if (collection.payment_mode === 'credit') {
                 // Split payment: settle the cash/UPI/cheque parts first, otherwise they
                 // would be booked as repayments of this brand-new credit.
                 const [openParts] = await connection.execute(
@@ -580,6 +607,8 @@ class DeliveryCollectionModel {
                 if (existingCredits.length && Math.abs(amount - remainingSaleBalance) > 0.001) {
                     throw Object.assign(new Error('COLLECTION_EXCEEDS_BALANCE'), { remaining: remainingSaleBalance });
                 }
+                // The open credit may already hold uncleared cheques; this credit comes on top of them.
+                if (existingCredits.length) amountToApply = Math.round((amountToApply + pendingCheques) * 100) / 100;
                 for (const credit of existingCredits) {
                     await connection.execute(
                         `UPDATE sale_payments SET credit_days = ?, payment_date = ?,
@@ -590,24 +619,17 @@ class DeliveryCollectionModel {
                     lastPaymentId = credit.id;
                     amountToApply = Math.max(0, Math.round((amountToApply - Number(credit.balance)) * 100) / 100);
                 }
-            }
-            if (collection.payment_mode !== 'credit') {
-                const [credits] = await connection.execute(
-                    `SELECT sp.id, GREATEST(0, sp.amount - COALESCE(child.paid, 0)) AS balance
-                     FROM sale_payments sp
-                     LEFT JOIN (SELECT parent_credit_payment_id, SUM(amount) AS paid FROM sale_payments
-                                WHERE parent_credit_payment_id IS NOT NULL AND payment_mode IN ('cash','upi','cheque')
-                                GROUP BY parent_credit_payment_id) child ON child.parent_credit_payment_id = sp.id
-                     WHERE sp.sale_id = ? AND sp.payment_mode = 'credit'
-                     HAVING balance > 0 ORDER BY sp.payment_date ASC, sp.id ASC`,
-                    [collection.sale_id]
-                );
-                for (const credit of credits) {
-                    if (amountToApply <= 0.001) break;
-                    const allocation = Math.min(amountToApply, Number(credit.balance));
-                    lastPaymentId = await insertPayment(allocation, credit.id);
-                    amountToApply = Math.round((amountToApply - allocation) * 100) / 100;
+                if (lastPaymentId && pendingCheques > 0 && amountToApply > 0.001) {
+                    // Keep one credit entry per bill, so it can be given out as one Out Bill.
+                    await connection.execute('UPDATE sale_payments SET amount = amount + ? WHERE id = ?', [amountToApply, lastPaymentId]);
+                    amountToApply = 0;
                 }
+            } else {
+                const parts = allocateToCredits(await getOpenCredits(connection, collection.sale_id), amount, pendingCheques);
+                for (const part of parts) {
+                    lastPaymentId = await insertPayment(part.amount, part.creditId);
+                }
+                amountToApply = 0;
             }
             if (amountToApply > 0.001) {
                 lastPaymentId = await insertPayment(amountToApply);
@@ -630,7 +652,7 @@ class DeliveryCollectionModel {
 
     static async getBySaleId(saleId) {
         const [rows] = await db.execute(
-            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, dbc.payment_mode, dbc.amount,
+            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, ${CHEQUE_STATUS_SQL} AS cheque_status, dbc.payment_mode, dbc.amount,
                     dbc.cash_details, dbc.reference_no,
                     DATE_FORMAT(dbc.reference_date, '%Y-%m-%d') AS reference_date,
                     dbc.credit_days, dbc.remarks,
@@ -678,7 +700,7 @@ class DeliveryCollectionModel {
         }
 
         const [rows] = await db.execute(
-            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, dbc.payment_mode, dbc.amount,
+            `SELECT dbc.id, dbc.sale_id, dbc.delivery_boy_id, dbc.sale_payment_id, dbc.settled_at, ${CHEQUE_STATUS_SQL} AS cheque_status, dbc.payment_mode, dbc.amount,
                     dbc.cash_details, dbc.reference_no,
                     DATE_FORMAT(dbc.reference_date, '%Y-%m-%d') AS reference_date,
                     dbc.credit_days, dbc.remarks,

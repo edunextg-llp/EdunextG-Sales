@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import DeliveryBoyModel from '../models/deliveryBoyModel.js';
 import DeliveryCollectionModel from '../models/deliveryCollectionModel.js';
+import StaffPortalModel from '../models/staffPortalModel.js';
 import { attachAssignedBy } from '../utils/assignedBy.js';
 import { parseMobilePayment, sendMobilePaymentError } from './deliveryBoyController.js';
 
@@ -73,7 +74,7 @@ export async function collect(req, res) {
         const parsed = parseMobilePayment(req.body);
         if (parsed.error) return res.status(400).json({ error: parsed.error });
         const result = await DeliveryCollectionModel.collectOutstandingPayment(req.staffId, saleId, parsed.payment, true);
-        if (!result) return res.status(409).json({ error: 'Payment is unavailable, already submitted, or outside the 24-hour delivery window.' });
+        if (!result) return res.status(409).json({ error: 'Payment is unavailable or already submitted. Refresh the list.' });
         return res.json({ message: 'Payment submitted to D.B. Collection.', ...result });
     } catch (error) { return sendMobilePaymentError(res, error, 'Staff delivery payment:'); }
 }
@@ -103,6 +104,25 @@ function parseSplitPayment(body = {}) {
     return { parts, creditDays };
 }
 
+/** Marketing staff, Out Bills: cash + UPI + cheque in one go. The rest stays due on the bill. */
+export async function collectOutBillSplit(req, res) {
+    try {
+        const saleId = Number(req.params.saleId);
+        if (!Number.isSafeInteger(saleId) || saleId <= 0) return res.status(400).json({ error: 'Invalid invoice.' });
+        const parsed = parseSplitPayment(req.body || {});
+        if (parsed.error) return res.status(400).json({ error: parsed.error });
+        if (!parsed.parts.length) return res.status(400).json({ error: 'Enter the amount collected.' });
+        if (parsed.parts.some((part) => (part.referenceNo || '').length > 100)) return res.status(400).json({ error: 'Reference number must be 100 characters or less' });
+        const result = await StaffPortalModel.submitOutBillParts(req.staffId, saleId, parsed.parts, { requirePhoto: true });
+        if (!result) return res.status(404).json({ error: 'This Out Bill is not assigned to you, is already paid, or already has a payment waiting for settlement.' });
+        return res.json({ message: 'Payment submitted to D.B. Collection for settlement', ...result });
+    } catch (error) {
+        if (error.message === 'RETURN_PENDING') return res.status(409).json({ error: 'This bill has a return request waiting for approval.' });
+        if (error.message === 'INVOICE_PHOTO_REQUIRED') return res.status(400).json({ error: 'Take or upload the invoice photo before submitting a part payment.', code: 'INVOICE_PHOTO_REQUIRED' });
+        return sendMobilePaymentError(res, error, 'Out Bill split payment:');
+    }
+}
+
 function splitHandler(companyStaff, replace = false) {
     return async (req, res) => {
         try {
@@ -115,7 +135,9 @@ function splitHandler(companyStaff, replace = false) {
             if (!result) {
                 return res.status(409).json({ error: replace
                     ? 'This payment is unavailable or already settled. Refresh the list.'
-                    : 'Payment is unavailable, already submitted, or outside the 24-hour delivery window.' });
+                    : companyStaff
+                        ? 'Payment is unavailable or already submitted. Refresh the list.'
+                        : 'Payment is unavailable, already submitted, or outside the 24-hour delivery window.' });
             }
             return res.json({ message: replace ? 'Payment updated for settlement.' : 'Payment submitted to D.B. Collection.', ...result });
         } catch (error) { return sendMobilePaymentError(res, error, 'Split payment:'); }

@@ -922,6 +922,9 @@ function OutBillPage() {
                               sx={{ color: "error.main", fontWeight: "bold" }}
                             >
                               ₹{Number(credit.balance_amount).toFixed(2)}
+                              {Number(credit.cheque_pending_amount) > 0 && (
+                                <Chip label={`Cheque pending ₹${Number(credit.cheque_pending_amount).toFixed(2)}`} size="small" color="warning" sx={{ ml: 1, height: 20, fontSize: "0.7rem" }} />
+                              )}
                             </TableCell>
                             <TableCell align="center">{formatDate(credit.sale_date)}</TableCell>
                             <TableCell align="center">

@@ -891,6 +891,7 @@ export default function SalesInvoiceDialog({
                 },
               }))}
             >
+              {editPopup.draft.priceType === "custom" && <option value="custom">Own price</option>}
               <option value="retail">Retail</option>
               <option value="wholesale">Wholesale</option>
             </select>

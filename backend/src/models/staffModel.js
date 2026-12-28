@@ -9,7 +9,7 @@ import PaymentModel from './paymentModel.js';
 export const OVERDUE_CANCEL_REASON = 'Cancelled due to overdue';
 const AREA_OPEN_CREDIT_SQL = `
     SELECT COUNT(*) AS bill_count, COALESCE(SUM(LEAST(
-        GREATEST(0, ss.price - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)),
+        GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0)),
         COALESCE(credit.amount, 0)
     )), 0) AS amount
     FROM staff_sales ss
@@ -958,7 +958,7 @@ class StaffModel {
                              payment_mode = ?,
                              delivery_boy_id = ?,
                              vehicle_no = ?,
-                             balance_amount = IF(paid_amount = 0, ?, balance_amount)
+                             balance_amount = IF(paid_amount = 0, ? + bounce_charges, balance_amount)
                          WHERE id = ?`,
                         [
                             item.itemCount,
@@ -1117,7 +1117,7 @@ class StaffModel {
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
                     ss.item_count, ss.packed_item_count, ss.box_count, ss.packet_count, ss.price,
                     COALESCE(cancelled.total_amount, 0) AS cancelled_amount,
-                    GREATEST(0, ss.price - COALESCE(cancelled.total_amount, 0)) AS effective_price,
+                    GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total_amount, 0)) AS effective_price,
                     ss.invoice_number,
                     ss.sticker_number, ss.packaging_status, ss.delivery_boy_id, ss.delivery_staff_id, ss.packed_by_id, ss.vehicle_no,
                     ss.in_suspense, DATE_FORMAT(ss.suspense_at, '%Y-%m-%d %H:%i:%s') AS suspense_at, ss.suspense_reason,
@@ -1133,7 +1133,7 @@ class StaffModel {
                         WHEN COALESCE(sp.payment_count, 0) > 0
                             THEN GREATEST(
                                 0,
-                                ss.price - COALESCE(cancelled.total_amount, 0) - COALESCE(sp.paid_amount, 0)
+                                ss.price + ss.bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(sp.paid_amount, 0)
                             )
                         ELSE ss.balance_amount
                     END AS balance_amount,
@@ -1717,7 +1717,7 @@ class StaffModel {
             `UPDATE staff_sales
              SET invoice_number = ?, price = ?, item_count = ?,
                  packed_item_count = IF(packed_item_count IS NULL OR packed_item_count > ?, ?, packed_item_count),
-                 balance_amount = IF(paid_amount = 0, ?, balance_amount)
+                 balance_amount = IF(paid_amount = 0, ? + bounce_charges, balance_amount)
              WHERE id = ?`,
             [invoiceNumber, price, itemCount, itemCount, itemCount, price, saleId]
         );
@@ -2099,16 +2099,18 @@ class StaffModel {
                     sp.amount AS credit_amount,
                     LEAST(
                         GREATEST(0, sp.amount - COALESCE(credit_paid.paid_amount, 0)),
-                        GREATEST(0, ss.price - COALESCE(cancelled.total_amount, 0) - COALESCE(sale_paid.paid_amount, 0))
+                        GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(sale_paid.paid_amount, 0))
                     ) AS balance_amount,
                     sp.payment_date AS sale_date, sp.credit_days,
                     GREATEST(
                         0,
-                        ss.price - COALESCE(cancelled.total_amount, 0) - COALESCE(sale_paid.paid_amount, 0)
+                        ss.price + ss.bounce_charges - COALESCE(cancelled.total_amount, 0) - COALESCE(sale_paid.paid_amount, 0)
                     ) AS sale_balance_amount,
                     COALESCE(cpr.latest_remarks, sp.remarks) AS remarks,
                     COALESCE(cpr.remarks_count, CASE WHEN sp.remarks IS NULL OR TRIM(sp.remarks) = '' THEN 0 ELSE 1 END) AS remarks_count,
                     DATE_FORMAT(cpr.latest_remark_date, '%Y-%m-%d') AS latest_remark_date,
+                    COALESCE((SELECT SUM(cs.amount) FROM cheque_settlements cs
+                              WHERE cs.sale_id = ss.id AND cs.status = 'pending'), 0) AS cheque_pending_amount,
                     ss.invoice_number, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id, sc.location_name, sc.contact_number,
                     s.id AS staff_id, s.name AS staff_name, ss.outlet_id,
                     COALESCE(staff_company.company_names, c.name) AS company_name,

@@ -112,6 +112,18 @@ export function lotPrices(lot, item = {}) {
     };
 }
 
+// Purchase price per piece (before GST) of a lot: what the item was bought at for this MRP on
+// its latest invoice (the highest, if there are several), otherwise the item's own cost.
+export function lotPurchasePrice(lot, item = {}) {
+    const costs = (item.price_lines || [])
+        .filter((p) => mrpKey(p.mrp) === mrpKey(lot.mrp))
+        .map((p) => toNumber(p.price_per_piece));
+    return Math.max(0, ...costs) || toNumber(item.price_per_piece);
+}
+
+// Lowest selling price in whole paise that is not below the purchase price.
+export const minSellingPrice = (purchasePrice) => Math.ceil(toNumber(purchasePrice) * 100 - 1e-6) / 100;
+
 // Takes `qty` pieces from `lots` (already in selling order). A preferred lot (MRP + batch)
 // goes first, the rest follows the order. Returns [{ lot, qty }] and lowers lot.pcs in place.
 export function takeFromLots(lots, qty, preferred = null) {
