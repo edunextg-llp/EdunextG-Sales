@@ -26,6 +26,7 @@ import * as takenBillRequests from '../controllers/takenBillRequestController.js
 import { getCompanyInsights } from '../controllers/companyInsightsController.js';
 import * as chequeSettlements from '../controllers/chequeSettlementController.js';
 import * as staffHandovers from '../controllers/staffHandoverController.js';
+import * as salesPersons from '../controllers/salesPersonController.js';
 import { requireAnyPermission, requirePermission, requireRole, verifyTokenMiddleware } from '../middlewares/authMiddleware.js';
 
 const upload = multer({
@@ -243,6 +244,13 @@ router.put('/distributors/:id', requirePermission('add_distributor'), distributo
 router.get('/distributors/:id/credentials', requirePermission('add_distributor'), distributors.getDistributorCredentials);
 router.post('/distributors/:id/reset-password', requirePermission('add_distributor'), distributors.resetDistributorPassword);
 router.put('/distributors/:id/active', requirePermission('add_distributor'), distributors.setDistributorActive);
+// DMS Sales > Sales Persons: Sales Portal logins and their distributors.
+router.get('/sales-persons', requireRole('admin'), salesPersons.listSalesPersons);
+router.post('/sales-persons', requireRole('admin'), salesPersons.createSalesPerson);
+router.put('/sales-persons/:id', requireRole('admin'), salesPersons.updateSalesPerson);
+router.get('/sales-persons/:id/credentials', requireRole('admin'), salesPersons.getSalesPersonCredentials);
+router.post('/sales-persons/:id/reset-password', requireRole('admin'), salesPersons.resetSalesPersonPassword);
+router.put('/sales-persons/:id/active', requireRole('admin'), salesPersons.setSalesPersonActive);
 router.get('/physical-stock/assignments', physicalStockAssignments.listAssignments);
 router.get('/physical-stock/assignments/all', physicalStockAssignments.listAllAssignments);
 router.get('/physical-stock/assignees', requireRole('admin'), physicalStockAssignments.getAssignees);

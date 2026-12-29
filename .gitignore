@@ -1,3 +1,19 @@
 docks
 # Separate app with its own git repo; not part of this repo.
 Bawarchee-App/
+
+# Dependencies and build output (any folder, e.g. super-portal/)
+node_modules/
+dist/
+build/
+.vite/
+
+# Secrets
+.env
+.env.*
+
+# Archives, backups, logs and scratch scripts
+*.zip
+*.bak
+*.log
+scratch/

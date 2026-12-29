@@ -13,6 +13,7 @@ import PhysicalStock from "./pages/PhysicalStock";
 import Assign from "./pages/Assign";
 import AddDistributor from "./pages/AddDistributor";
 import FreeGoods from "./pages/FreeGoods";
+import SalesPersons from "./pages/SalesPersons";
 import CreateSales from "./pages/CreateSales";
 import DistributorOrders from "./pages/DistributorOrders";
 import OutletOrders from "./pages/OutletOrders";
@@ -33,6 +34,7 @@ const PAGES = {
   "/assign": Assign,
   "/add-distributor": AddDistributor,
   "/free-goods": FreeGoods,
+  "/sales-persons": SalesPersons,
   "/create-sales": CreateSales,
   "/distributor-orders": DistributorOrders,
   "/outlet-orders": OutletOrders,

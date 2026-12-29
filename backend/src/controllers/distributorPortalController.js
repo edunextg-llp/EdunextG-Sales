@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
 import { encryptPassword } from '../utils/passwordCipher.js';
 import { createSharedStore } from '../utils/sharedStore.js';
+import { takeFromLots } from '../utils/stockLots.js';
 
 // Distributor Portal (the distributor app, ../distributor): a distributor / CNF made on
 // DMS Sales > Add Distributor signs in on the main sign-in page with its Login ID and password and sees its own
@@ -325,53 +326,81 @@ export const ledger = async (req, res) => {
 // GET /api/distributor/stock
 export const stock = async (req, res) => {
     try {
-        const [rows] = await db.execute(
-            `SELECT i.product_erp_id, MAX(i.item_code) AS item_code, MAX(i.product_name) AS product_name,
-                    MAX(i.variant_name) AS variant_name, MAX(i.hsn_code) AS hsn_code, i.mrp, i.batch_number,
-                    DATE_FORMAT(i.expiry_date, '%Y-%m-%d') AS expiry_date,
-                    SUM(CASE WHEN i.is_free = 1 THEN 0 ELSE i.qty END) AS paid_qty,
-                    SUM(CASE WHEN i.is_free = 1 THEN i.qty ELSE 0 END) AS free_qty,
-                    SUM(i.amount) AS amount, DATE_FORMAT(MAX(s.sale_date), '%Y-%m-%d') AS last_date
-             FROM dms_sale_items i JOIN dms_sales s ON s.id = i.sale_id
-             WHERE s.buyer_type = 'distributor' AND s.distributor_id = ? AND s.status = 'active'
-             GROUP BY i.product_erp_id, i.mrp, i.batch_number, i.expiry_date
-             ORDER BY product_name, variant_name, i.expiry_date`,
-            [req.distributorId]
-        );
-        const byItem = new Map();
-        rows.forEach((r) => {
-            const key = r.product_erp_id;
-            if (!byItem.has(key)) {
-                byItem.set(key, {
-                    productErpId: r.product_erp_id,
-                    itemCode: r.item_code,
-                    productName: r.product_name,
-                    variantName: r.variant_name,
-                    hsnCode: r.hsn_code,
-                    paidQty: 0,
-                    freeQty: 0,
-                    qty: 0,
-                    amount: 0,
-                    lastDate: null,
-                    lots: [],
-                });
-            }
-            const item = byItem.get(key);
-            const paid = num(r.paid_qty);
-            const free = num(r.free_qty);
-            item.paidQty += paid;
-            item.freeQty += free;
-            item.qty += paid + free;
-            item.amount = money(item.amount + num(r.amount));
-            const last = r.last_date || null; // YYYY-MM-DD from SQL (no time-zone shift)
-            if (last && (!item.lastDate || last > item.lastDate)) item.lastDate = last;
-            item.lots.push({ mrp: r.mrp == null ? null : num(r.mrp), batchNumber: r.batch_number, expiryDate: r.expiry_date, qty: paid + free });
-        });
-        return res.json({ items: [...byItem.values()] });
+        return res.json({ items: await distributorStock(req.distributorId) });
     } catch (error) {
         return sendError(res, error, 'Unable to load stock.');
     }
 };
+
+// Stock of a distributor: received on its bills (paidQty / freeQty) less what was sold to its
+// outlets on the Sales Portal (soldQty). qty, amount and the lots are what is left.
+export async function distributorStock(distributorId, executor = db) {
+    const [rows] = await executor.execute(
+        `SELECT i.product_erp_id, MAX(i.item_code) AS item_code, MAX(i.product_name) AS product_name,
+                MAX(i.variant_name) AS variant_name, MAX(i.hsn_code) AS hsn_code, i.mrp, i.batch_number,
+                DATE_FORMAT(i.expiry_date, '%Y-%m-%d') AS expiry_date, MAX(i.gst_percent) AS gst_percent,
+                SUM(CASE WHEN i.is_free = 1 THEN 0 ELSE i.qty END) AS paid_qty,
+                SUM(CASE WHEN i.is_free = 1 THEN i.qty ELSE 0 END) AS free_qty,
+                SUM(i.amount) AS amount, DATE_FORMAT(MAX(s.sale_date), '%Y-%m-%d') AS last_date
+         FROM dms_sale_items i JOIN dms_sales s ON s.id = i.sale_id
+         WHERE s.buyer_type = 'distributor' AND s.distributor_id = ? AND s.status = 'active'
+         GROUP BY i.product_erp_id, i.mrp, i.batch_number, i.expiry_date
+         ORDER BY product_name, variant_name, i.expiry_date`,
+        [distributorId]
+    );
+    const [soldRows] = await executor.execute(
+        `SELECT i.product_erp_id, i.mrp, i.batch_number, DATE_FORMAT(i.expiry_date, '%Y-%m-%d') AS expiry_date, SUM(i.qty) AS qty
+         FROM distributor_outlet_sale_items i JOIN distributor_outlet_sales s ON s.id = i.sale_id
+         WHERE s.distributor_id = ? AND s.status = 'active'
+         GROUP BY i.product_erp_id, i.mrp, i.batch_number, i.expiry_date`,
+        [distributorId]
+    );
+    const byItem = new Map();
+    rows.forEach((r) => {
+        const key = r.product_erp_id;
+        if (!byItem.has(key)) {
+            byItem.set(key, {
+                productErpId: r.product_erp_id,
+                itemCode: r.item_code,
+                productName: r.product_name,
+                variantName: r.variant_name,
+                hsnCode: r.hsn_code,
+                gstPercent: 0,
+                paidQty: 0,
+                freeQty: 0,
+                soldQty: 0,
+                qty: 0,
+                amount: 0,
+                lastDate: null,
+                lots: [],
+            });
+        }
+        const item = byItem.get(key);
+        const paid = num(r.paid_qty);
+        const free = num(r.free_qty);
+        item.paidQty += paid;
+        item.freeQty += free;
+        item.qty += paid + free;
+        item.amount = money(item.amount + num(r.amount));
+        item.gstPercent = Math.max(item.gstPercent, num(r.gst_percent));
+        const last = r.last_date || null; // YYYY-MM-DD from SQL (no time-zone shift)
+        if (last && (!item.lastDate || last > item.lastDate)) item.lastDate = last;
+        item.lots.push({ mrp: r.mrp == null ? null : num(r.mrp), batchNumber: r.batch_number, expiryDate: r.expiry_date, qty: paid + free });
+    });
+    for (const item of byItem.values()) {
+        const sold = soldRows.filter((r) => r.product_erp_id.toLowerCase() === item.productErpId.toLowerCase());
+        if (!sold.length) continue;
+        // Off the lot it was sold from; if that bill was changed since, off the item's other lots.
+        const lots = item.lots.map((lot) => ({ ...lot, pcs: lot.qty }));
+        sold.forEach((r) => takeFromLots(lots, num(r.qty), { mrp: r.mrp, batchNumber: r.batch_number, expiryDate: r.expiry_date }));
+        const received = item.qty;
+        item.soldQty = sold.reduce((t, r) => t + num(r.qty), 0);
+        item.qty = Math.max(0, received - item.soldQty);
+        item.amount = received > 0 ? money((item.amount * item.qty) / received) : 0;
+        item.lots = lots.filter((lot) => lot.pcs > 0).map(({ pcs, ...lot }) => ({ ...lot, qty: pcs }));
+    }
+    return [...byItem.values()];
+}
 
 // ---- delivery boys (the distributor's own) ----
 

@@ -14,7 +14,7 @@ const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
 // Distributors (Distributor Portal) are not logged out after 5 idle minutes: only after a
 // full day without use. Keep in step with distributor/src/lib/api.js.
 const DISTRIBUTOR_INACTIVITY_LIMIT_MS = 24 * 60 * 60 * 1000;
-const inactivityLimitFor = (role) => (role === "distributor" ? DISTRIBUTOR_INACTIVITY_LIMIT_MS : INACTIVITY_LIMIT_MS);
+const inactivityLimitFor = (role) => (["distributor", "sales_person"].includes(role) ? DISTRIBUTOR_INACTIVITY_LIMIT_MS : INACTIVITY_LIMIT_MS);
 const IDLE_CHECK_INTERVAL_MS = 10 * 1000;
 const ACTIVITY_WRITE_INTERVAL_MS = 5 * 1000;
 const ACTIVITY_EVENTS = ["mousemove", "mousedown", "keydown", "wheel", "scroll", "touchstart", "click"];

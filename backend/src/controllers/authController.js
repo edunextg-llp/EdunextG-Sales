@@ -85,9 +85,20 @@ async function findDistributorByLoginId(identifier) {
     return rows[0] || null;
 }
 
+// Sales person login IDs look like BFPSP001 (see salesPersonController.formatLoginId).
+async function findSalesPersonByLoginId(identifier) {
+    const loginId = String(identifier || '').trim().toUpperCase();
+    if (!/^BFPSP\d{3,}$/.test(loginId)) return null;
+    const [rows] = await db.execute('SELECT id, login_id, name, password_hash, is_active FROM sales_persons WHERE login_id = ?', [loginId]);
+    return rows[0] || null;
+}
+
+// The two portals share the 1-day sliding session.
+const isPortalRole = (role) => role === 'distributor' || role === 'sales_person';
+
 function sendLoginTokens(res, tokenPayload, user, rememberMe) {
     const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRES_IN });
-    const refreshExpiresIn = tokenPayload.role === 'distributor'
+    const refreshExpiresIn = isPortalRole(tokenPayload.role)
         ? DISTRIBUTOR_REFRESH_TOKEN_EXPIRES_IN
         : rememberMe ? REMEMBER_REFRESH_TOKEN_EXPIRES_IN : SESSION_REFRESH_TOKEN_EXPIRES_IN;
     const refreshToken = jwt.sign(tokenPayload, JWT_REFRESH_SECRET, { expiresIn: refreshExpiresIn });
@@ -128,6 +139,7 @@ export const login = async (req, res) => {
         let tokenPayload;
         let user;
         let distributor;
+        let salesPerson;
 
         if (admin && await bcrypt.compare(password, admin.password)) {
             // Admins must confirm a one-time password sent to their email
@@ -228,6 +240,20 @@ export const login = async (req, res) => {
                     role: 'distributor',
                     permissions: [],
                 };
+            } else if ((salesPerson = await findSalesPersonByLoginId(identifier))
+                && salesPerson.password_hash
+                && await bcrypt.compare(password, salesPerson.password_hash)) {
+                // Sales person (DMS > Sales Persons): the Sales Portal (/sales-portal/).
+                if (!Number(salesPerson.is_active)) {
+                    return res.status(403).json({ error: 'This account is inactive. Please contact the company.' });
+                }
+                tokenPayload = {
+                    id: salesPerson.id,
+                    salesPersonId: salesPerson.id,
+                    loginId: salesPerson.login_id,
+                    role: 'sales_person',
+                };
+                user = { ...tokenPayload, username: salesPerson.name, permissions: [] };
             } else {
                 const deliveryUser = await DeliveryBoyModel.getByLogin(identifier, password);
                 if (!deliveryUser) {
@@ -347,6 +373,12 @@ export const refreshToken = async (req, res) => {
                 return res.status(401).json({ error: 'This account is inactive. Please contact the company.' });
             }
         }
+        if (decoded.role === 'sales_person') {
+            const [rows] = await db.execute('SELECT is_active FROM sales_persons WHERE id = ?', [decoded.salesPersonId || 0]);
+            if (!rows.length || !Number(rows[0].is_active)) {
+                return res.status(401).json({ error: 'This account is inactive. Please contact the company.' });
+            }
+        }
         let { bawarcheeRole } = decoded;
         if (decoded.role === 'bawarchee_staff' && decoded.staffId) {
             const current = await StaffModel.getCurrentWebAccess(decoded.staffId);
@@ -368,6 +400,7 @@ export const refreshToken = async (req, res) => {
                 companyIds,
                 deliveryBoyId: decoded.deliveryBoyId,
                 distributorId: decoded.distributorId,
+                salesPersonId: decoded.salesPersonId,
                 bawarcheeRole,
                 permissions,
                 tv,
@@ -380,11 +413,11 @@ export const refreshToken = async (req, res) => {
             message: 'Token refreshed successfully',
             token,
             expiresIn: ACCESS_TOKEN_EXPIRES_IN,
-            // Distributors: a new 1-day refresh token each time (sliding session).
-            ...(decoded.role === 'distributor'
+            // Distributors and sales persons: a new 1-day refresh token each time (sliding session).
+            ...(isPortalRole(decoded.role)
                 ? {
                     refreshToken: jwt.sign(
-                        { id: decoded.id, distributorId: decoded.distributorId, loginId: decoded.loginId, role: 'distributor' },
+                        { id: decoded.id, distributorId: decoded.distributorId, salesPersonId: decoded.salesPersonId, loginId: decoded.loginId, role: decoded.role },
                         JWT_REFRESH_SECRET,
                         { expiresIn: DISTRIBUTOR_REFRESH_TOKEN_EXPIRES_IN }
                     ),
@@ -401,6 +434,7 @@ export const refreshToken = async (req, res) => {
                 companyIds,
                 deliveryBoyId: decoded.deliveryBoyId,
                 distributorId: decoded.distributorId,
+                salesPersonId: decoded.salesPersonId,
                 bawarcheeRole,
                 permissions: permissions || [],
             }

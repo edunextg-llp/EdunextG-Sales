@@ -26,6 +26,11 @@ export const verifyTokenMiddleware = async (req, res, next) => {
         return res.status(403).json({ error: 'Distributor accounts can only use the Distributor Portal.' });
     }
 
+    // Same for sales persons (DMS > Sales Persons): only the Sales Portal API (/api/sales-portal).
+    if (decoded.role === 'sales_person') {
+        return res.status(403).json({ error: 'Sales person accounts can only use the Sales Portal.' });
+    }
+
     // Admin tokens carry a session version (tv). If the admin used
     // "Logout from all devices", the stored version has moved on and
     // every older token is rejected.

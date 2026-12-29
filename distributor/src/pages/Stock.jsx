@@ -29,8 +29,8 @@ import { api } from "@/lib/api";
 import { qty, rupees, showDate, todayIso } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-// Stock: everything the distributor received on its bills, one row per item with its
-// MRP / batch / expiry lots underneath.
+// Stock: what the distributor received on its bills less what was sold to its outlets on the
+// Sales Portal, one row per item with its MRP / batch / expiry lots underneath.
 
 const SOON_DAYS = 60;
 
@@ -102,6 +102,7 @@ const SORTS = {
   name: { label: "Name", cmp: (a, b) => a.name.localeCompare(b.name), dir: "asc" },
   qty: { label: "Total pieces", cmp: (a, b) => a.qty - b.qty, dir: "desc" },
   amount: { label: "Value", cmp: (a, b) => a.amount - b.amount, dir: "desc" },
+  sold: { label: "Sold", cmp: (a, b) => (a.soldQty || 0) - (b.soldQty || 0), dir: "desc" },
   last: { label: "Last received", cmp: (a, b) => String(a.lastDate || "").localeCompare(String(b.lastDate || "")), dir: "desc" },
   expiry: { label: "Next expiry", cmp: (a, b) => String(a.nextExpiry || "9999").localeCompare(String(b.nextExpiry || "9999")), dir: "asc" },
 };
@@ -216,7 +217,7 @@ export default function Stock() {
 
   const sum = (list, key) => list.reduce((t, it) => t + (Number(it[key]) || 0), 0);
   const totals = { qty: sum(all, "qty"), free: sum(all, "freeQty"), amount: sum(all, "amount") };
-  const shownTotals = { paid: sum(shown, "paidQty"), free: sum(shown, "freeQty"), qty: sum(shown, "qty"), amount: sum(shown, "amount") };
+  const shownTotals = { paid: sum(shown, "paidQty"), sold: sum(shown, "soldQty"), free: sum(shown, "freeQty"), qty: sum(shown, "qty"), amount: sum(shown, "amount") };
   const attention = all.filter((it) => it.expired || it.soon).length;
 
   const onSort = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: SORTS[key].dir }));
@@ -238,7 +239,7 @@ export default function Stock() {
 
   return (
     <div>
-      <PageHeader title="Stock" description="Everything you have received from the company on your bills, item by item. Open an item to see its MRP lots and expiry.">
+      <PageHeader title="Stock" description="What you received on your bills, less what was sold to your outlets. Open an item to see its MRP lots and expiry.">
         <Button variant="outline" size="sm" onClick={load} disabled={!items}>
           <RotateCcw className={cn(!items && "animate-spin")} />
           Refresh
@@ -246,7 +247,7 @@ export default function Stock() {
       </PageHeader>
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Products" value={qty(all.length)} hint={`${qty(totals.qty)} pieces received`} icon={Boxes} loading={!items} />
+        <StatCard label="Products" value={qty(all.length)} hint={`${qty(totals.qty)} pieces in stock`} icon={Boxes} loading={!items} />
         <StatCard label="Stock value" value={rupees(totals.amount)} hint="Billed amount" icon={IndianRupee} tone="sky" loading={!items} />
         <StatCard label="Free pieces" value={qty(totals.free)} hint="From free-goods schemes" icon={Gift} tone="green" loading={!items} />
         <StatCard
@@ -337,8 +338,11 @@ export default function Stock() {
                       <TableHead>MRP</TableHead>
                       <TableHead className="text-right">Bought</TableHead>
                       <TableHead className="text-right">Free</TableHead>
+                      <SortHead id="sold" sort={sort} onSort={onSort} className="text-right">
+                        Sold
+                      </SortHead>
                       <SortHead id="qty" sort={sort} onSort={onSort} className="text-right">
-                        Total pcs
+                        In stock
                       </SortHead>
                       <SortHead id="amount" sort={sort} onSort={onSort} className="text-right">
                         Value
@@ -392,6 +396,7 @@ export default function Stock() {
                                 <span className="text-muted-foreground">—</span>
                               )}
                             </TableCell>
+                            <TableCell className="text-right tabular-nums">{it.soldQty ? qty(it.soldQty) : <span className="text-muted-foreground">—</span>}</TableCell>
                             <TableCell className="text-right">
                               <div className="font-semibold tabular-nums">{qty(it.qty)}</div>
                               {it.lots.length > 1 && (
@@ -410,7 +415,7 @@ export default function Stock() {
                           {isOpen && (
                             <TableRow className="bg-muted/30 hover:bg-muted/30">
                               <TableCell />
-                              <TableCell colSpan={8} className="pt-0 pr-4 pb-4">
+                              <TableCell colSpan={9} className="pt-0 pr-4 pb-4">
                                 <LotsTable lots={it.lots} />
                               </TableCell>
                             </TableRow>
@@ -427,6 +432,7 @@ export default function Stock() {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{qty(shownTotals.paid)}</TableCell>
                       <TableCell className="text-right tabular-nums text-emerald-600">{shownTotals.free ? qty(shownTotals.free) : "—"}</TableCell>
+                      <TableCell className="text-right tabular-nums">{shownTotals.sold ? qty(shownTotals.sold) : "—"}</TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">{qty(shownTotals.qty)}</TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">{rupees(shownTotals.amount)}</TableCell>
                       <TableCell colSpan={2} />
@@ -464,6 +470,7 @@ export default function Stock() {
                                 {qty(it.freeQty)} free
                               </Badge>
                             )}
+                            {it.soldQty > 0 && <Badge variant="outline">{qty(it.soldQty)} sold</Badge>}
                             {it.nextExpiry && <ExpiryBadge iso={it.nextExpiry} />}
                           </div>
                         </div>

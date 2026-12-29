@@ -41,6 +41,10 @@ import { extraLandingRoute } from "utils/landingRoutes";
 
 // Images
 
+// The address this page was opened at. The routes may change it before the login is read, so the
+// "portal not served" check below can't rely on the current address alone (it would loop).
+const LOADED_PATH = window.location.pathname;
+
 export default function App() {
   const [controller, dispatch] = useMaterialUIController();
   const {
@@ -114,14 +118,16 @@ export default function App() {
   // If this app itself is showing /distributor/..., the portal is not being served there
   // (dev: frontend not restarted after setupProxy.js changed / portal not running; live:
   // /distributor/ not set up on the server): say so instead of bouncing between pages.
+  // Sales persons (DMS > Sales Persons) are the same, with the Sales Portal (/sales-portal/).
+  const portal = { distributor: "/distributor", sales_person: "/sales-portal" }[user?.role];
   const distributorOpenPages = ["/", "/privacy-policy", "/authentication/sign-in"];
-  const isDistributorOutsidePortal = user?.role === "distributor" && !distributorOpenPages.includes(pathname);
-  const portalNotServed = isDistributorOutsidePortal && pathname.startsWith("/distributor");
+  const isDistributorOutsidePortal = Boolean(portal) && !distributorOpenPages.includes(pathname);
+  const portalNotServed = isDistributorOutsidePortal && (pathname.startsWith(portal) || LOADED_PATH.startsWith(portal));
   useEffect(() => {
     if (isDistributorOutsidePortal && !portalNotServed) {
-      window.location.replace("/distributor/");
+      window.location.replace(`${portal}/`);
     }
-  }, [isDistributorOutsidePortal, portalNotServed]);
+  }, [isDistributorOutsidePortal, portalNotServed, portal]);
 
   // Setting the dir attribute for the body element
   useEffect(() => {
@@ -188,7 +194,7 @@ export default function App() {
     return (
       <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, fontFamily: "Roboto, Arial, sans-serif", textAlign: "center" }}>
         <div style={{ maxWidth: 420 }}>
-          <h2 style={{ margin: "0 0 8px" }}>Distributor Portal is not available</h2>
+          <h2 style={{ margin: "0 0 8px" }}>{portal === "/sales-portal" ? "Sales Portal" : "Distributor Portal"} is not available</h2>
           <p style={{ color: "#555", margin: "0 0 20px" }}>
             The portal could not be opened right now. Please try again in a few minutes or contact the company.
           </p>

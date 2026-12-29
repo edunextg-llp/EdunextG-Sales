@@ -430,6 +430,7 @@ function OrderCard({ order, sr, onCancel, profile }) {
           <div className="text-xs text-muted-foreground">
             {showDate(order.created_at)} · {order.item_count} item{order.item_count === 1 ? "" : "s"} · {qty(order.total_qty)} pcs
             {freeQty > 0 && <span className="text-emerald-700"> · +{qty(freeQty)} free</span>}
+            {order.created_by_name && <span> · Ordered by {order.created_by_name}</span>}
           </div>
         </div>
         {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}

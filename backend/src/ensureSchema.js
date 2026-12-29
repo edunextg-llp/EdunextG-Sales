@@ -1865,6 +1865,83 @@ export async function ensureSchema() {
             }
         }
 
+        // Sales Portal: logins made on DMS Sales > Sales Persons, the distributors each may work
+        // for, and their sales to the distributor's outlets (these lower the distributor's stock).
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS sales_persons (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                login_id VARCHAR(30) NULL,
+                name VARCHAR(255) NOT NULL,
+                contact_no VARCHAR(15) NOT NULL,
+                company_id INT NOT NULL,
+                password_hash VARCHAR(255) NULL,
+                password_encrypted TEXT NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_sales_persons_login (login_id),
+                FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+            );
+        `);
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS sales_person_distributors (
+                sales_person_id INT NOT NULL,
+                distributor_id INT NOT NULL,
+                PRIMARY KEY (sales_person_id, distributor_id),
+                FOREIGN KEY (sales_person_id) REFERENCES sales_persons(id) ON DELETE CASCADE,
+                FOREIGN KEY (distributor_id) REFERENCES distributors(id) ON DELETE CASCADE
+            );
+        `);
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS distributor_outlet_sales (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                sale_number VARCHAR(20) NULL,
+                distributor_id INT NOT NULL,
+                outlet_id INT NOT NULL,
+                outlet_code VARCHAR(20) NULL,
+                outlet_name VARCHAR(255) NOT NULL,
+                outlet_area VARCHAR(120) NULL,
+                sale_date DATE NOT NULL,
+                item_count INT NOT NULL DEFAULT 0,
+                total_qty DECIMAL(14, 2) NOT NULL DEFAULT 0,
+                taxable_amount DECIMAL(14, 2) NOT NULL DEFAULT 0,
+                gst_amount DECIMAL(14, 2) NOT NULL DEFAULT 0,
+                total_amount DECIMAL(14, 2) NOT NULL DEFAULT 0,
+                remarks VARCHAR(1000) NULL,
+                status ENUM('active', 'cancelled') NOT NULL DEFAULT 'active',
+                cancel_reason VARCHAR(500) NULL,
+                sales_person_id INT NOT NULL,
+                created_by_name VARCHAR(255) NULL,
+                client_key VARCHAR(64) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_outlet_sales_number (sale_number),
+                UNIQUE KEY uq_outlet_sales_client (sales_person_id, client_key),
+                INDEX idx_outlet_sales_distributor (distributor_id, status, sale_date),
+                FOREIGN KEY (distributor_id) REFERENCES distributors(id) ON DELETE CASCADE
+            );
+        `);
+        await connection.query(`
+            CREATE TABLE IF NOT EXISTS distributor_outlet_sale_items (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                sale_id INT NOT NULL,
+                product_erp_id VARCHAR(100) NOT NULL,
+                product_name VARCHAR(255) NULL,
+                variant_name VARCHAR(255) NULL,
+                mrp DECIMAL(14, 2) NULL,
+                batch_number VARCHAR(100) NULL,
+                expiry_date DATE NULL,
+                qty DECIMAL(14, 2) NOT NULL,
+                rate_before_gst DECIMAL(14, 4) NOT NULL,
+                gst_percent DECIMAL(5, 2) NOT NULL DEFAULT 0,
+                amount DECIMAL(14, 2) NOT NULL DEFAULT 0,
+                FOREIGN KEY (sale_id) REFERENCES distributor_outlet_sales(id) ON DELETE CASCADE
+            );
+        `);
+        // Who placed the order when it wasn't the distributor (sales person's name).
+        await tryQuery(connection, `ALTER TABLE distributor_orders ADD COLUMN sales_person_id INT NULL`, 'sales_person_id on distributor_orders');
+        await tryQuery(connection, `ALTER TABLE distributor_orders ADD COLUMN created_by_name VARCHAR(255) NULL`, 'created_by_name on distributor_orders');
+
         // A distributor login is made under one company, as a Distributor or a CNF.
         await tryQuery(
             connection,

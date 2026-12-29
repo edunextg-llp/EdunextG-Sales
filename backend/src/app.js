@@ -11,6 +11,7 @@ import authRoutes from './routes/authRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import materialReportRoutes from './routes/materialReportRoutes.js';
 import distributorPortalRoutes from './routes/distributorPortalRoutes.js';
+import salesPortalRoutes from './routes/salesPortalRoutes.js';
 import maintenanceRoutes from './routes/maintenanceRoutes.js';
 import { maintenanceGuard } from './services/maintenance.js';
 import { auditStaffChanges } from './middlewares/auditMiddleware.js';
@@ -57,6 +58,8 @@ app.use('/api/audit-logs', verifyTokenMiddleware, requireRole('admin'), auditRou
 app.use('/api/delivery-boy', deliveryBoyRoutes);
 // Distributor Portal (../distributor): own login, own data only.
 app.use('/api/distributor', distributorPortalRoutes);
+// Sales Portal (../sales-portal): sales persons, only for the distributors assigned to them.
+app.use('/api/sales-portal', salesPortalRoutes);
 app.use('/api/material-reports', verifyTokenMiddleware, requireRole('admin', 'packaging_staff', 'delivery_boy', 'bawarchee_staff'), materialReportRoutes);
 app.use('/api/my-document-assignments', myDocumentAssignmentRoutes);
 app.use('/api/my-physical-stock', myPhysicalStockRoutes);

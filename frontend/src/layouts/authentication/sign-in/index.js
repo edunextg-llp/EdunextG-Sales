@@ -111,8 +111,13 @@ function Basic() {
   };
 
   const finishLogin = (data) => {
-    // Distributors stay signed in (even after closing the browser) until 1 day without use.
-    login(data.user, data.token, data.refreshToken, rememberMe || data.user?.role === "distributor");
+    // Distributors and sales persons stay signed in (even after closing the browser) until 1 day without use.
+    login(data.user, data.token, data.refreshToken, rememberMe || ["distributor", "sales_person"].includes(data.user?.role));
+    // Sales persons (DMS > Sales Persons) use the Sales Portal, a separate app at /sales-portal/.
+    if (data.user?.role === "sales_person") {
+      window.location.replace("/sales-portal/");
+      return;
+    }
     // Distributor / CNF logins go to the Distributor Portal (a separate app at /distributor/).
     if (data.user?.role === "distributor") {
       window.location.replace("/distributor/");

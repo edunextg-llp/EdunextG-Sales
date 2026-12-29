@@ -210,6 +210,7 @@ export default function DistributorOrders() {
                           {o.login_id}
                           {o.city ? ` · ${o.city}` : ""}
                         </div>
+                        {o.created_by_name && <div className="text-xs text-base-content/55">Ordered by {o.created_by_name}</div>}
                       </td>
                       <td className="text-xs">{o.company_name}</td>
                       <td className="text-right tabular-nums">{o.item_count}</td>

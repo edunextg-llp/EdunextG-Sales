@@ -7,7 +7,7 @@ module.exports = function setupProxy(app) {
   app.use(
     "/api",
     createProxyMiddleware({
-      target: "https://bawarchee.edunextg.in",
+      target: "http://localhost:2002",
       changeOrigin: true,
     })
   );
@@ -18,7 +18,7 @@ module.exports = function setupProxy(app) {
   // websocket upgrades go to the DMS dev server, not this site's own /ws.
   app.use(
     createProxyMiddleware("/dms", {
-      target: "https://dms.edunextg.in",
+      target: "http://localhost:3001",
       changeOrigin: true,
       ws: true,
     })
@@ -28,7 +28,16 @@ module.exports = function setupProxy(app) {
   // /distributor/ on this same origin so distributors sign in on this site's sign-in page.
   app.use(
     createProxyMiddleware("/distributor", {
-      target: "https://distributor.edunextg.in",
+      target: "http://localhost:3002",
+      changeOrigin: true,
+      ws: true,
+    })
+  );
+
+  // The Sales Portal (../sales-portal, "npm run dev" on port 3003), the same way.
+  app.use(
+    createProxyMiddleware("/sales-portal", {
+      target: "http://localhost:3003",
       changeOrigin: true,
       ws: true,
     })

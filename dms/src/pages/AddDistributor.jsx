@@ -336,7 +336,7 @@ function DistributorFields({ form, setForm }) {
 }
 
 // Login ID + password, with copy buttons.
-function CredentialsDialog({ data, onClose, onCopied, onReset }) {
+export function CredentialsDialog({ data, onClose, onCopied, onReset }) {
   if (!data) return null;
   const { name, loginId, password, fresh } = data;
   const copy = async (value, what) => onCopied((await copyText(value)) ? `${what} copied.` : "Copy failed; select and copy it.");

@@ -33,7 +33,7 @@ export const formatOrderNumber = (id) => `ORD${String(id).padStart(6, '0')}`;
 
 const ORDER_SQL = `
     SELECT o.id, o.order_number, o.distributor_id, o.company_id, o.status, o.price_type, o.requisition_number, o.item_count, o.total_qty,
-           o.remarks, o.reject_reason, o.reviewed_by_name, o.dms_sale_id,
+           o.remarks, o.reject_reason, o.reviewed_by_name, o.dms_sale_id, o.sales_person_id, o.created_by_name,
            DATE_FORMAT(o.reviewed_at, '%Y-%m-%d %H:%i:%s') AS reviewed_at,
            DATE_FORMAT(o.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
            d.distributor_name, d.login_id, d.contact_no, d.city,
@@ -107,7 +107,7 @@ async function distributorOf(distributorId) {
 
 // Retail / wholesale price per piece (before GST) of the lot that sells first, else the item's.
 // Wholesale orders require a configured wholesale price.
-function pricesOf(p) {
+export function pricesOf(p) {
     const lot = (p.lots || []).find((l) => num(l.pcs) > 0) || {};
     const retail = num(lot.retail_price) || num(p.retail_price);
     const wholesale = num(lot.wholesale_price) || num(p.wholesale_price);
@@ -189,6 +189,20 @@ export const portalListOrders = async (req, res) => {
     }
 };
 
+// Sales Portal > My Orders: every order this sales person placed, for all distributors.
+export const salesPersonOrders = async (req, res) => {
+    try {
+        const [rows] = await db.execute(
+            `${ORDER_SQL} WHERE o.sales_person_id = ? ORDER BY o.id DESC LIMIT 500`,
+            [req.salesPerson.id]
+        );
+        const items = await itemsOf(rows.map((r) => r.id));
+        return res.json({ orders: rows.map((r) => ({ ...normalize(r), items: items.get(r.id) || [] })) });
+    } catch (error) {
+        return sendError(res, error, 'Unable to load your orders.');
+    }
+};
+
 export const portalCreateOrder = async (req, res) => {
     const orderDate = schemeToday();
     const connection = await db.getConnection();
@@ -256,9 +270,11 @@ export const portalCreateOrder = async (req, res) => {
 
         await connection.beginTransaction();
         const [result] = await connection.execute(
-            `INSERT INTO distributor_orders (distributor_id, company_id, price_type, item_count, total_qty, remarks)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [distributor.id, company.id, priceType, lines.length, totalQty, String(req.body?.remarks || '').trim().slice(0, 1000) || null]
+            `INSERT INTO distributor_orders (distributor_id, company_id, price_type, item_count, total_qty, remarks, sales_person_id, created_by_name)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [distributor.id, company.id, priceType, lines.length, totalQty, String(req.body?.remarks || '').trim().slice(0, 1000) || null,
+                // Placed for the distributor by a sales person (Sales Portal), else null.
+                req.salesPerson?.id ?? null, req.salesPerson?.name ?? null]
         );
         for (const [index, l] of ordered.entries()) {
             await connection.execute(
@@ -291,6 +307,9 @@ export const portalCancelOrder = async (req, res) => {
         const id = parseId(req.params.id);
         const order = id ? await getOrder(id) : null;
         if (!order || Number(order.distributor_id) !== Number(req.distributorId)) throw httpError(404, 'Order not found.');
+        if (req.salesPerson && Number(order.sales_person_id) !== Number(req.salesPerson.id)) {
+            throw httpError(403, 'You can cancel only the orders you placed.');
+        }
         if (order.status !== 'pending') throw httpError(409, 'Only a pending order can be cancelled.');
         await db.execute(`UPDATE distributor_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'`, [id]);
         return res.json({ message: `Order ${order.order_number || formatOrderNumber(id)} cancelled.` });

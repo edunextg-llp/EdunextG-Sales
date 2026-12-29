@@ -14,6 +14,7 @@ import {
   MdInventory2,
   MdPointOfSale,
   MdGroupAdd,
+  MdBadge,
   MdCardGiftcard,
   MdPostAdd,
   MdMoveToInbox,
@@ -40,6 +41,8 @@ const menu = [
   { label: "Assign", icon: MdAssignmentInd, path: "/assign", permission: "physical_stock" },
   // Access is granted through Sales & Purchase > Sales > Add Distributor.
   { label: "Add Distributor", icon: MdGroupAdd, path: "/add-distributor", permission: "add_distributor", group: "sales" },
+  // Sales Portal logins and the distributors they work for: admin only.
+  { label: "Sales Persons", icon: MdBadge, path: "/sales-persons", permission: "admin_only", group: "sales" },
   // Free goods schemes (buy X, get Y free): admin only, like Add Distributor.
   { label: "Free Goods", icon: MdCardGiftcard, path: "/free-goods", permission: "admin_only", group: "sales" },
   // Bills to distributors / CNF or outlets (Create Sales permission).
