@@ -167,7 +167,7 @@ function NewOrder({ onPlaced }) {
 
   const submit = async () => {
     if (!lines.length) return toast.error("Enter a quantity for at least one item.");
-    if (lines.some((line) => priceOf(line.item) <= 0)) return toast.error("A selected item is missing its wholesale price.");
+    if (lines.some((line) => priceOf(line.item) <= 0)) return toast.error("A selected item has no rate. Contact the office.");
     setBusy(true);
     try {
       const res = await api("/orders", {
@@ -246,7 +246,7 @@ function NewOrder({ onPlaced }) {
                           <span className="font-medium text-foreground">
                             ₹{orderRate(priceOf(it))}/pc before GST · ₹{orderRate(rateWithGst(priceOf(it), it.gstPercent))}/pc after GST
                           </span>
-                        ) : <span>Wholesale price unavailable</span>}
+                        ) : <span>Rate not available</span>}
                       </div>
                       {scheme && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -343,7 +343,7 @@ function NewOrder({ onPlaced }) {
             {priceType && (
               <>
                 <div className="mt-1 flex justify-between border-t pt-1">
-                  <span className="text-muted-foreground">Amount ({priceTypeLabel(priceType).toLowerCase()}, before GST)</span>
+                  <span className="text-muted-foreground">Amount (before GST)</span>
                   <b className="tabular-nums">{rupees(estTaxable)}</b>
                 </div>
                 <div className="flex justify-between">
@@ -374,7 +374,7 @@ function NewOrder({ onPlaced }) {
               {busy ? <Loader2 className="animate-spin" /> : <Send />} Submit order
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">The order copy records the wholesale rates and GST. The tax invoice confirms the final billed amounts and free goods.</p>
+          <p className="text-xs text-muted-foreground">The order copy records the rates and GST. The tax invoice confirms the final billed amounts and free goods.</p>
         </CardContent>
       </Card>
 
@@ -427,7 +427,7 @@ function OrderCard({ order, sr, onCancel, profile, personId }) {
             <Badge variant="outline" className={st.className}>
               {st.label}
             </Badge>
-            <Badge variant="outline">{priceTypeLabel(order.price_type)} price</Badge>
+            {priceTypeLabel(order.price_type) && <Badge variant="outline">{priceTypeLabel(order.price_type)} price</Badge>}
           </div>
           <div className="text-sm font-medium">{order.distributor_name}</div>
           <div className="text-xs text-muted-foreground">

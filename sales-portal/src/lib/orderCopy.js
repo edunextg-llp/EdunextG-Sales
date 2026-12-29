@@ -21,8 +21,8 @@ const STATUS = {
   cancelled: "Cancelled",
 };
 
-// Order price: Retail, Wholesale, or MRP (CNF company's distributors).
-export const priceTypeLabel = (type) => (type === "mrp" ? "MRP" : type === "retail" ? "Retail" : "Wholesale");
+// Order price. The usual (wholesale) price is shown to sales persons only as "Rate", so it has no name here.
+export const priceTypeLabel = (type) => (type === "mrp" ? "MRP" : type === "retail" ? "Retail" : "");
 
 export const orderRate = (value) => num(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 export const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -122,7 +122,7 @@ export function orderCopyHtml(order, profile) {
       <table class="kv">
         ${kv("Order No.", orderNo)}
         ${kv("Order date", day(order.created_at))}
-        ${kv("Price", `${priceTypeLabel(order.price_type)} price`)}
+        ${kv("Price", priceTypeLabel(order.price_type) && `${priceTypeLabel(order.price_type)} price`)}
         ${kv("Requisition No.", order.requisition_number)}
         ${kv("Bill No.", order.invoice_number)}
         ${kv("Company", profile?.companyName)}
