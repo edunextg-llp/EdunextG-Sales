@@ -59,7 +59,8 @@ function checkOwnPrice({ product, lots, rate, rateBeforeGst, gstPercent, approve
     if (!(minimum > 0)) throw httpError(400, `Purchase price is missing for ${name}, so your own price can't be used. Use the Retail price.`);
     const tooLow = rateBeforeGst != null ? rateBeforeGst < minimum : rate < money(minimum * (1 + gstPercent / 100));
     if (tooLow) {
-        throw httpError(400, `Your price for ${name} (after any discount) can't be less than Rs. ${minimum.toFixed(2)} before GST.`);
+        const lowest = rateBeforeGst != null ? `${minimum.toFixed(2)} before GST` : `${money(minimum * (1 + gstPercent / 100)).toFixed(2)} including GST`;
+        throw httpError(400, `Your price for ${name} (after any discount) can't be less than Rs. ${lowest}.`);
     }
 }
 
@@ -832,9 +833,8 @@ export const createSale = async (req, res) => {
             const { taken, short } = takeFromLots(lotsOf(key), qty, preferred);
             if (short > 0) throw httpError(400, `Not enough stock of ${product.variant_name || product.product_name}: ${qty - short} pcs left.`);
             if (retailOnly && line.priceType === 'custom') {
-                // The bill form adds 5% GST to its rates.
                 checkOwnPrice({
-                    product, lots: taken.map(({ lot }) => lot), rate, rateBeforeGst, gstPercent: 5, approved: approvedRates.get(key),
+                    product, lots: taken.map(({ lot }) => lot), rate, rateBeforeGst, gstPercent, approved: approvedRates.get(key),
                 });
             }
             taken.forEach(({ lot, qty: lotQty }) => lines.push({ product, lot, qty: lotQty, rate, rateBeforeGst, isFree: false }));

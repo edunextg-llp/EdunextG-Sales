@@ -21,8 +21,13 @@ const indiaWeekday = () => new Intl.DateTimeFormat('en-US', {
 const isSilCompany = (company) => String(company?.name || '').trim().toUpperCase() === 'SIL';
 // SALONI requisitions are billed at the Retail Price or the staff member's own price, which can't
 // be below the purchase price; it may be above the MRP (priceType 'custom' + customPrice). No Wholesale option.
+// Both prices include GST: `rate` is the price with the GST taken out, `rate_incl_gst` the price as entered.
 const RETAIL_ONLY_COMPANIES = new Set(['SALONI']);
 export const isRetailOnlyCompany = (company) => RETAIL_ONLY_COMPANIES.has(String(company?.name || '').trim().toUpperCase());
+
+const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+// 6 decimals, so that adding the GST back gives the entered price again.
+const withoutGst = (price, gstPercent) => Number((price / (1 + gstPercent / 100)).toFixed(6));
 
 const canApproveBelowTarget = (user) => user?.role === 'admin'
     || user?.permissions?.includes('requisition_target_approval');
@@ -163,9 +168,10 @@ export const create = async (req, res) => {
                 if (!costs.every((cost) => cost > 0)) {
                     fail(`Purchase price is missing for ${entry.productErpId}, so your own price can't be used. Use the Retail Price or ask the office to update it.`);
                 }
-                const minimum = minSellingPrice(Math.max(...costs));
+                // The purchase price is before GST, the own price includes it.
+                const minimum = roundMoney(minSellingPrice(Math.max(...costs)) * (1 + (Number(product.gst_percent) || 5) / 100));
                 if (ownPrice < minimum) {
-                    fail(`Your price for ${entry.productErpId} can't be less than the purchase price of Rs. ${minimum.toFixed(2)}.`);
+                    fail(`Your price for ${entry.productErpId} can't be less than the purchase price of Rs. ${minimum.toFixed(2)} including GST.`);
                 }
             }
             const priceType = ownPrice !== null ? 'custom'
@@ -175,13 +181,15 @@ export const create = async (req, res) => {
                 const alternateRate = priceType === 'wholesale' ? Number(lot.retail_price) : Number(lot.wholesale_price);
                 // SALONI bills at the staff member's own price or the Retail price: no Wholesale,
                 // Price per piece or DP fallback.
-                const rate = ownPrice !== null ? ownPrice : retailOnly
+                const price = ownPrice !== null ? ownPrice : retailOnly
                     ? (Number(lot.retail_price) || Number(product.retail_price) || 0)
                     : (preferredRate
                         || alternateRate
                         || Number(product.price_per_piece)
                         || Number(product.dp_price)
                         || 0);
+                const gstPercent = Number(product.gst_percent) || 5;
+                const rate = retailOnly ? withoutGst(price, gstPercent) : price;
                 if (rate <= 0 && retailOnly) {
                     const error = new Error(`Retail price is missing for ${entry.productErpId}. Update the Retail Price in DMS Entry before submitting.`);
                     error.statusCode = 400;
@@ -203,8 +211,9 @@ export const create = async (req, res) => {
                     quantity: qty,
                     priceType,
                     rate,
+                    ...(retailOnly ? { rate_incl_gst: price } : {}),
                     amount: qty * rate,
-                    gst_percent: Number(product.gst_percent) || 5,
+                    gst_percent: gstPercent,
                 };
             });
         });

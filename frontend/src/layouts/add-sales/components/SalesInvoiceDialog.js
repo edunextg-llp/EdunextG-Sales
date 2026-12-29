@@ -63,9 +63,18 @@ function formatDisplayDate(value) {
   return value;
 }
 
-function calcLine(item) {
+const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+// inclGst (SALONI): the rate already includes the 5% GST, so it is taken out, never added on top.
+function calcLine(item, inclGst = false) {
   const qty = Number(item.qty) || 0;
   const rate = Number(item.rate) || 0;
+  if (inclGst) {
+    const netTotal = roundMoney(qty * rate);
+    const taxable = netTotal / 1.05;
+    const gst = netTotal - taxable;
+    return { qty, rate, total: taxable, disc: 0, taxable, cgst: gst / 2, sgst: gst / 2, gst, netTotal };
+  }
   const total = qty * rate;
   const taxable = total;
   const cgst = taxable * 0.025;
@@ -74,6 +83,16 @@ function calcLine(item) {
   const netTotal = taxable + gst;
   return { qty, rate, total, disc: 0, taxable, cgst, sgst, gst, netTotal };
 }
+
+// Saved bill lines keep the rate before GST; these turn it into the entered SALONI rate and back.
+const withGstRate = (item) => {
+  if (item.isFree || item.productErpId === "__existing_sale__") return { ...item };
+  const qty = Number(item.qty) || 0;
+  const lineTotal = Number(item.lineTotal ?? item.line_total) || 0;
+  const { lineTotal: _a, line_total: _b, ...line } = item;
+  return { ...line, rate: String(roundMoney(lineTotal > 0 && qty > 0 ? lineTotal / qty : (Number(item.rate) || 0) * 1.05)) };
+};
+const withoutGstRate = (item) => ({ ...item, rate: String(Number(((Number(item.rate) || 0) / 1.05).toFixed(6))) });
 
 const API = (process.env.REACT_APP_API_URL);
 
@@ -117,6 +136,8 @@ export default function SalesInvoiceDialog({
     [stockItems]
   );
   const invoicePrefix = getInvoicePrefix(companyName);
+  // SALONI's Retail / own prices include GST.
+  const inclGst = String(companyName || "").trim().toUpperCase() === "SALONI";
   const showEditableInvoiceSuffix = Boolean(invoicePrefix);
   const buildExistingSaleLine = (itemCount, price) => {
     const qty = Math.max(1, Number(itemCount) || 1);
@@ -139,7 +160,7 @@ export default function SalesInvoiceDialog({
     setBillNo(invoiceNumber || "");
     if (editMode) {
       if (Array.isArray(initialLineItems) && initialLineItems.length > 0) {
-        setLineItems(initialLineItems.map((item) => ({ ...item })));
+        setLineItems(initialLineItems.map((item) => (inclGst ? withGstRate(item) : { ...item })));
       } else {
         setLineItems([buildExistingSaleLine(initialItemCount, initialPrice)]);
       }
@@ -153,7 +174,7 @@ export default function SalesInvoiceDialog({
     setRemarks("");
     setRequisitionNumber(initialRequisitionNumber || "");
     setEditPopup({ open: false, index: null, draft: { ...emptyLineItem } });
-  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber]);
+  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, inclGst]);
 
   /* load Current Stock (Physical − DMS) for the selected company */
   const fetchCurrentStock = useCallback(async () => {
@@ -258,7 +279,7 @@ export default function SalesInvoiceDialog({
   const totals = useMemo(() => {
     const base = lineItems.reduce(
       (acc, it) => {
-        const c = calcLine(it);
+        const c = calcLine(it, inclGst);
         acc.amount += c.total;
         acc.disc += c.disc;
         acc.taxable += c.taxable;
@@ -279,7 +300,7 @@ export default function SalesInvoiceDialog({
     const gst = cgst + sgst;
     const grandTotal = discountedTaxable + gst;
     const round = Number(roundOff) || 0;
-    const netPayable = Math.max(0, grandTotal + round);
+    const netPayable = inclGst ? roundMoney(Math.max(0, grandTotal + round)) : Math.max(0, grandTotal + round);
     return {
       ...base,
       flatDiscountPercent,
@@ -293,7 +314,7 @@ export default function SalesInvoiceDialog({
       netPayable,
       items: lineItems.length,
     };
-  }, [lineItems, flatDiscount, roundOff]);
+  }, [lineItems, flatDiscount, roundOff, inclGst]);
 
   /* ── available stock (minus already-added qty of same ERP) ── */
   const availableStock = useMemo(() => {
@@ -308,7 +329,7 @@ export default function SalesInvoiceDialog({
     return Math.max(0, orig - used);
   }, [draft.productErpId, stockItems, lineItems, editingIdx]);
 
-  const draftCalc = calcLine(draft);
+  const draftCalc = calcLine(draft, inclGst);
 
   // The selected product's lots still free on this bill, in selling order.
   const draftLots = useMemo(() => {
@@ -334,7 +355,7 @@ export default function SalesInvoiceDialog({
     return Math.max(0, orig - used);
   }, [editPopup, stockItems, lineItems]);
 
-  const editPopupCalc = calcLine(editPopup.draft);
+  const editPopupCalc = calcLine(editPopup.draft, inclGst);
 
   /* ── handlers ── */
   const resetDraft = () => { setDraft({ ...emptyLineItem }); setEditingIdx(null); };
@@ -526,7 +547,10 @@ export default function SalesInvoiceDialog({
         priceType: item.priceType || "retail",
         retailPrice: Number(item.retail_price) || 0,
         wholesalePrice: Number(item.wholesale_price) || 0,
-        rate: String(item.rate || 0),
+        // SALONI: the price as entered (older requisitions have only the before-GST rate).
+        rate: String(inclGst && !item.is_free
+          ? Number(item.rate_incl_gst) || roundMoney((Number(item.rate) || 0) * 1.05)
+          : item.rate || 0),
         mrp: Number(item.mrp) || "",
         batchNumber: item.batch_number || "",
         expiryDate: item.expiry_date || "",
@@ -569,7 +593,7 @@ export default function SalesInvoiceDialog({
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
       remarks,
-      lineItems,
+      lineItems: inclGst ? lineItems.map(withoutGstRate) : lineItems,
       totals,
       addAnother: false,
     });
@@ -583,7 +607,7 @@ export default function SalesInvoiceDialog({
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
       remarks,
-      lineItems,
+      lineItems: inclGst ? lineItems.map(withoutGstRate) : lineItems,
       totals,
       addAnother: true,
     });
@@ -701,7 +725,7 @@ export default function SalesInvoiceDialog({
               </select>
             </div>
             <div>
-              <span className={lbl}>Rate</span>
+              <span className={lbl}>{inclGst ? "Rate (incl. GST)" : "Rate"}</span>
               <input type="number" min={0} step="0.01" className={inp} value={draft.rate} onChange={(e) => setDraft((p) => ({ ...p, rate: e.target.value, rateEdited: true }))} />
             </div>
             <div><span className={lbl}>Total</span><span className={readOnly}>{fmt(draftCalc.total)}</span></div>
@@ -748,7 +772,7 @@ export default function SalesInvoiceDialog({
               </thead>
               <tbody>
                 {lineItems.length > 0 ? lineItems.map((item, i) => {
-                  const c = calcLine(item);
+                  const c = calcLine(item, inclGst);
                   const itemName = `${item.productName}${item.variantName ? `, ${item.variantName}` : ""}`;
                   return (
                     // eslint-disable-next-line react/no-array-index-key
@@ -764,7 +788,10 @@ export default function SalesInvoiceDialog({
                       </td>
                       <td className={`${td} text-center text-slate-400`}>NA</td>
                       <td className={`${td} text-center tabular-nums`}>{item.qty}</td>
-                      <td className={`${td} text-center tabular-nums`}>{fmt(c.rate)}</td>
+                      <td className={`${td} text-center tabular-nums`}>
+                        {fmt(c.rate)}
+                        {inclGst && !item.isFree ? <span className="block text-[10.5px] text-slate-500">before GST {fmt(c.rate / 1.05)}</span> : null}
+                      </td>
                       <td className={`${td} text-center tabular-nums`}>{fmt(c.total)}</td>
                       <td className={`${td} text-center tabular-nums`}>0</td>
                       <td className={`${td} text-center tabular-nums`}>{fmt(c.taxable)}</td>
@@ -897,7 +924,7 @@ export default function SalesInvoiceDialog({
             </select>
           </div>
           <div className="sm:col-span-2">
-            <span className={lbl}>Rate</span>
+            <span className={lbl}>{inclGst ? "Rate (incl. GST)" : "Rate"}</span>
             <input
               type="number" min={0} step="0.01" className={inp} value={editPopup.draft.rate}
               onChange={(e) =>

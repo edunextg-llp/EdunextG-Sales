@@ -294,10 +294,11 @@ export default function CreateSales({ user }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedRequisition, companies, outletsFor, outlets, company, buyer]);
 
-  // Create Bill form submit. Its rates are before GST (5% added on the form), less the flat
+  // Create Bill form submit. Its rates are before GST (5% added on the form; SALONI's already
+  // include GST, so nothing is added), less the flat
   // discount; the bill is saved with that GST-inclusive rate per piece. Free lines are worked
   // out again by the server. Paid later from the bills list (Record payment).
-  const submitBill = async ({ invoiceNumber, requisitionNumber, remarks, lineItems = [], totals, addAnother }) => {
+  const submitBill = async ({ invoiceNumber, requisitionNumber, remarks, lineItems = [], totals, ratesInclGst, addAnother }) => {
     if (!company || !buyer) {
       alert("Choose the company and the buyer first.");
       return false;
@@ -329,7 +330,7 @@ export default function CreateSales({ user }) {
               priceType: l.priceType,
               ...(l.rateBeforeGst
                 ? { rateBeforeGst: num(l.rate) * discount }
-                : { rate: round2(num(l.rate) * discount * 1.05) }),
+                : { rate: round2(num(l.rate) * discount * (ratesInclGst ? 1 : 1.05)) }),
               mrp: l.mrp,
               batchNumber: l.batchNumber,
               expiryDate: l.expiryDate,

@@ -41,14 +41,17 @@ function formatDisplayDate(value) {
 }
 
 const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+// The GST taken out of a rate that includes it.
+const beforeGstRate = (line) => (Number(line.rate) || 0) / (1 + (Number(line.gstPercent) || 5) / 100);
 
-function calcLine(item, postedEdit = false, priceFactor = 1) {
+// inclGst: the rate already includes GST (a posted bill, or a SALONI bill), so GST is taken out of it.
+function calcLine(item, inclGst = false, priceFactor = 1) {
   const qty = Number(item.qty) || 0;
   const rate = Number(item.rate) || 0;
-  if (postedEdit || item.rateBeforeGst) {
+  if (inclGst || item.rateBeforeGst) {
     const gstFraction = (item.gstPercent ?? 5) / 100;
     const beforeGst = Number((rate * priceFactor).toFixed(4));
-    const unitRate = item.rateBeforeGst ? roundMoney(beforeGst * (1 + gstFraction)) : rate;
+    const unitRate = item.rateBeforeGst ? roundMoney(beforeGst * (1 + gstFraction)) : priceFactor === 1 ? rate : roundMoney(rate * priceFactor);
     const netTotal = roundMoney(qty * unitRate);
     const taxable = roundMoney(netTotal / (1 + gstFraction));
     const gst = roundMoney(netTotal - taxable);
@@ -180,15 +183,16 @@ export default function SalesInvoiceDialog({
     [stockItems]
   );
   // SALONI bills at the Retail price or an own price not below the purchase price: no Wholesale
-  // (same rule as its requisitions; the server checks it too).
+  // (same rule as its requisitions; the server checks it too). Both prices include GST.
   const retailOnly = !forceWholesale && String(companyName || "").trim().toUpperCase() === "SALONI";
+  const ratesInclGst = postedEdit || retailOnly;
   const priceTypes = forceWholesale ? [["wholesale", "Wholesale"]]
     : [["retail", "Retail"], retailOnly ? ["custom", "Own price"] : ["wholesale", "Wholesale"]];
-  // Lowest own price for these lots, in the same terms as the line's rate (a posted bill's rates
-  // include GST). 0 = unknown.
+  // Lowest own price for these lots, in the same terms as the line's rate (including GST unless
+  // the line is before GST). 0 = unknown.
   const lowestOwnPrice = (line, lots) => {
     const minimum = minOwnPrice(lots);
-    return postedEdit && !line.rateBeforeGst ? roundMoney(minimum * (1 + (line.gstPercent ?? 5) / 100)) : minimum;
+    return ratesInclGst && !line.rateBeforeGst ? roundMoney(minimum * (1 + (line.gstPercent ?? 5) / 100)) : minimum;
   };
   const ownPriceError = (line, lots) => {
     if (!retailOnly || line.priceType !== "custom") return "";
@@ -198,7 +202,7 @@ export default function SalesInvoiceDialog({
     const minimum = lowestOwnPrice(line, lots);
     // A posted bill's lot may be sold out here; the server knows its cost.
     if (!minimum) return postedEdit ? "" : "The purchase price of this item is missing. Use the Retail price.";
-    return Number(line.rate) < minimum ? `Your price can't be less than the purchase price of ₹${minimum.toFixed(2)}.` : "";
+    return Number(line.rate) < minimum ? `Your price can't be less than the purchase price of ₹${minimum.toFixed(2)}${line.rateBeforeGst ? "" : " including GST"}.` : "";
   };
   const invoicePrefix = postedEdit ? "" : getInvoicePrefix(companyName);
 
@@ -478,7 +482,7 @@ export default function SalesInvoiceDialog({
   const totals = useMemo(() => {
     const base = lineItems.reduce(
       (acc, it) => {
-        const c = calcLine(it, postedEdit);
+        const c = calcLine(it, ratesInclGst);
         acc.amount += c.total;
         acc.disc += c.disc;
         acc.taxable += c.taxable;
@@ -498,8 +502,8 @@ export default function SalesInvoiceDialog({
     const flatDiscountPercent = Math.min(100, Math.max(0, Number(flatDiscount) || 0));
     const priceFactor = 1 - flatDiscountPercent / 100;
     const discounted = lineItems.reduce((sum, item) => {
-      const line = calcLine(item, false, priceFactor);
-      const factor = item.rateBeforeGst ? 1 : priceFactor;
+      const line = calcLine(item, ratesInclGst, priceFactor);
+      const factor = ratesInclGst || item.rateBeforeGst ? 1 : priceFactor;
       sum.taxable += line.taxable * factor;
       sum.gst += line.gst * factor;
       return sum;
@@ -539,7 +543,7 @@ export default function SalesInvoiceDialog({
     return Math.max(0, orig - used);
   }, [draft.productErpId, stockItems, lineItems, editingIdx]);
 
-  const draftCalc = calcLine(draft, postedEdit);
+  const draftCalc = calcLine(draft, ratesInclGst);
 
   // The selected product's lots still free on this bill, in selling order.
   const draftLots = useMemo(() => {
@@ -577,7 +581,7 @@ export default function SalesInvoiceDialog({
     ? lowestOwnPrice(draft, takeFromLots(draftLots.map((lot) => ({ ...lot })), Number(draft.qty) || 1).taken.map(({ lot }) => lot)) : 0;
   const editMinimum = retailOnly && editPopup.draft.priceType === "custom" ? lowestOwnPrice(editPopup.draft, editPopupLots) : 0;
 
-  const editPopupCalc = calcLine(editPopup.draft, postedEdit);
+  const editPopupCalc = calcLine(editPopup.draft, ratesInclGst);
 
   /* ── handlers ── */
   const resetDraft = () => { setDraft({ ...emptyLineItem }); setEditingIdx(null); };
@@ -903,7 +907,11 @@ export default function SalesInvoiceDialog({
         priceType: item.priceType || "retail",
         retailPrice: Number(item.retail_price) || 0,
         wholesalePrice: Number(item.wholesale_price) || 0,
-        rate: String(item.rate || 0),
+        // SALONI: the price as entered, which includes GST (older requisitions have only the before-GST rate).
+        rate: String(retailOnly && !item.is_free
+          ? Number(item.rate_incl_gst) || roundMoney((Number(item.rate) || 0) * (1 + (Number(item.gst_percent) || 5) / 100))
+          : item.rate || 0),
+        ...(retailOnly ? { gstPercent: Number(item.gst_percent) || 5 } : {}),
         mrp: Number(item.mrp) || "",
         batchNumber: item.batch_number || "",
         expiryDate: item.expiry_date || "",
@@ -967,6 +975,7 @@ export default function SalesInvoiceDialog({
       remarks,
       lineItems,
       totals,
+      ratesInclGst,
       addAnother: false,
     });
     posting.current = false;
@@ -984,6 +993,7 @@ export default function SalesInvoiceDialog({
       remarks,
       lineItems,
       totals,
+      ratesInclGst,
       addAnother: true,
     });
     if (ok) {
@@ -1154,7 +1164,7 @@ export default function SalesInvoiceDialog({
               </div>
             </div>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-[#0f2a5a]">{postedEdit && !forceWholesale ? "Rate (incl. GST)" : "Rate (before GST)"}</span>
+              <span className="text-[10px] font-bold uppercase tracking-wide text-[#0f2a5a]">{ratesInclGst && !forceWholesale ? "Rate (incl. GST)" : "Rate (before GST)"}</span>
               <input
                 type="number"
                 min="0"
@@ -1176,6 +1186,12 @@ export default function SalesInvoiceDialog({
                 {draft.productName}
                 {draft.variantName ? ` · ${draft.variantName}` : ""}
               </span>
+              {retailOnly && Number(draft.rate) > 0 && (
+                <span>
+                  Rate before GST <b className="tabular-nums text-base-content">₹{fmt(beforeGstRate(draft))}</b> · after GST{" "}
+                  <b className="tabular-nums text-base-content">₹{fmt(draft.rate)}</b>
+                </span>
+              )}
               <span>
                 Total <b className="tabular-nums text-base-content">₹{fmt(draftCalc.total)}</b>
               </span>
@@ -1233,7 +1249,7 @@ export default function SalesInvoiceDialog({
                     </tr>
                   ) : (
                     lineItems.map((item, i) => {
-                      const c = calcLine(item, postedEdit);
+                      const c = calcLine(item, ratesInclGst);
                       return (
                         <tr key={`${item.productErpId}-${i}`} className={item.isFree ? "bg-success/10" : i % 2 ? "border-[#dfe6f2] bg-[#f8fafe] hover:bg-[#eaf1fd]" : "border-[#dfe6f2] bg-white hover:bg-[#eaf1fd]"}>
                           <td className="text-right tabular-nums text-base-content/50">{i + 1}</td>
@@ -1260,6 +1276,9 @@ export default function SalesInvoiceDialog({
                           <td className="text-right font-semibold tabular-nums">{item.qty}</td>
                           <td className="text-right tabular-nums">
                             {fmt(c.rate)}
+                            {retailOnly && !item.isFree && (
+                              <span className="block text-[10px] text-base-content/60">Before GST {fmt(beforeGstRate(item))}</span>
+                            )}
                             {postedEdit && forceWholesale && !item.isFree && (
                               <span className="block text-[10px] text-base-content/60">{item.rateBeforeGst ? "Before GST" : "Incl. GST"}</span>
                             )}
@@ -1432,7 +1451,7 @@ export default function SalesInvoiceDialog({
                 </div>
               </div>
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-base-content/70">{postedEdit && !editDraft.rateBeforeGst ? "Rate (incl. GST)" : "Rate (before GST)"}</span>
+                <span className="text-xs font-medium text-base-content/70">{ratesInclGst && !editDraft.rateBeforeGst ? "Rate (incl. GST)" : "Rate (before GST)"}</span>
                 <input
                   type="number"
                   min="0"
@@ -1444,6 +1463,7 @@ export default function SalesInvoiceDialog({
                 />
               </label>
               <p className="col-span-2 text-sm text-base-content/70">
+                {retailOnly && Number(editDraft.rate) > 0 && <>Rate before GST <b className="tabular-nums text-base-content">₹{fmt(beforeGstRate(editDraft))}</b> · </>}
                 Net total <b className="tabular-nums text-base-content">₹{fmt(editPopupCalc.netTotal)}</b>
                 {editMinimum > 0 && <> · Lowest own price <b className="tabular-nums text-base-content">₹{fmt(editMinimum)}</b></>}
               </p>

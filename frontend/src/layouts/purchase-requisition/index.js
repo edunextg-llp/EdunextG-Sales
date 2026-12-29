@@ -381,10 +381,17 @@ function PurchaseRequisition() {
     return () => { stale = true; };
   }, [isStaff, companyId, outletId]);
 
-  // Lowest own price for the lots the entered quantity will come from (the first lot until then).
-  const ownPriceMinimum = minOwnPrice(
+  // SALONI prices include GST: it is taken out of the price, never added on top.
+  const gstFactor = (gstPercent) => 1 + (Number(gstPercent) || 5) / 100;
+  // Lowest own price for these lots: their purchase price (before GST) with its GST.
+  const lowestOwnPrice = (lots) => Math.round((minOwnPrice(lots) * gstFactor(selectedItem?.gst_percent) + Number.EPSILON) * 100) / 100;
+  // For the lots the entered quantity will come from (the first lot until then).
+  const ownPriceMinimum = lowestOwnPrice(
     takeFromLots((selectedItem?.lots || []).map((lot) => ({ ...lot })), Number(quantity) || 1).taken.map(({ lot }) => lot)
   );
+
+  const shownPrice = Number(priceType === "custom" ? ownPrice
+    : (selectedItem?.lots || []).find((lot) => Number(lot.pcs) > 0)?.retail_price || selectedItem?.retail_price) || 0;
 
   const addItem = () => {
     if (!selectedItem) return alert("Select an available item.");
@@ -411,12 +418,12 @@ function PurchaseRequisition() {
     const { taken } = takeFromLots(lots, qty);
     const isOwnPrice = !freeItem && isRetailOnly && priceType === "custom";
     if (isOwnPrice) {
-      const minimum = minOwnPrice(taken.map(({ lot }) => lot));
+      const minimum = lowestOwnPrice(taken.map(({ lot }) => lot));
       if (!/^\d+(\.\d{1,2})?$/.test(ownPrice.trim()) || Number(ownPrice) <= 0) {
         return alert("Enter your own price with at most two decimal places.");
       }
       if (!minimum) return alert("The purchase price of this item is missing. Use the Retail Price or ask the office to update it.");
-      if (Number(ownPrice) < minimum) return alert(`Your price can't be less than the purchase price of ₹${minimum.toFixed(2)}.`);
+      if (Number(ownPrice) < minimum) return alert(`Your price can't be less than the purchase price of ₹${minimum.toFixed(2)} including GST.`);
     }
     const lines = taken.length
       ? taken.map(({ lot, qty: lotQty }) => ({
@@ -699,7 +706,7 @@ function PurchaseRequisition() {
               {isRetailOnly && priceType === "custom" && (
                 <Grid item xs={12} md={2} order={{ md: 1 }}>
                   <MDInput
-                    label="Own price per pc (before GST)"
+                    label="Own price (incl. GST)"
                     type="number"
                     fullWidth
                     value={ownPrice}
@@ -722,7 +729,13 @@ function PurchaseRequisition() {
                 <Chip size="small" variant="outlined" label={`MRP: ${selectedItem.mrp ?? "—"}`} />
                 <Chip size="small" color="success" variant="outlined" label={`In stock: ${selectedItem.total_current_stock_in_pcs}`} />
                 {isRetailOnly && priceType === "custom" && ownPriceMinimum > 0 && (
-                  <Chip size="small" color="warning" variant="outlined" label={`Lowest own price: ₹${ownPriceMinimum.toFixed(2)}`} />
+                  <Chip size="small" color="warning" variant="outlined" label={`Lowest own price: ₹${ownPriceMinimum.toFixed(2)} incl. GST`} />
+                )}
+                {isRetailOnly && shownPrice > 0 && (
+                  <Chip
+                    size="small" color="info" variant="outlined"
+                    label={`Rate before GST: ₹${(shownPrice / gstFactor(selectedItem.gst_percent)).toFixed(2)} · after GST: ₹${shownPrice.toFixed(2)}`}
+                  />
                 )}
                 {(selectedItem.lots || []).length > 1 && (
                   <MDTypography variant="caption" color="text" sx={{ width: "100%" }}>
@@ -742,7 +755,7 @@ function PurchaseRequisition() {
               <Table size="small">
                 <TableHead sx={{ display: "table-header-group", backgroundColor: "#f8fafc" }}>
                   <TableRow>
-                    {["Sr", "ERP ID", "Item Name", "Variant", "HSN", "MRP", "Available", "Qty", "Price Type", "Rate", "Amount", "Action"].map((h) => (
+                    {["Sr", "ERP ID", "Item Name", "Variant", "HSN", "MRP", "Available", "Qty", "Price Type", ...(isRetailOnly ? ["Rate before GST", "Rate after GST"] : ["Rate"]), "Amount", "Action"].map((h) => (
                       <TableCell key={h} sx={{ fontWeight: 700, fontSize: 13 }}>{h}</TableCell>
                     ))}
                   </TableRow>
@@ -766,7 +779,8 @@ function PurchaseRequisition() {
                       <TableCell>{item.available}</TableCell>
                       <TableCell>{item.quantity}</TableCell>
                       <TableCell>{item.priceType === "custom" ? "own price" : item.priceType}</TableCell>
-                      <TableCell>{item.rate}</TableCell>
+                      {isRetailOnly && <TableCell>{(item.rate / gstFactor(item.gstPercent)).toFixed(2)}</TableCell>}
+                      <TableCell>{isRetailOnly ? Number(item.rate).toFixed(2) : item.rate}</TableCell>
                       <TableCell>{(item.quantity * item.rate).toFixed(2)}</TableCell>
                       <TableCell>
                         <MDButton
