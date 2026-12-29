@@ -44,6 +44,13 @@ export function remainingLots(product, lines = [], skipIndex = null) {
 export const lotPrice = (lot, priceType) =>
   priceType === "wholesale" ? num(lot.wholesale_price) || num(lot.retail_price) : num(lot.retail_price) || num(lot.wholesale_price);
 
+// Lowest own price (before GST) allowed for these lots: their highest purchase price, rounded up
+// to paise. 0 when any purchase price is missing. Same rule as the server.
+export const minOwnPrice = (lots) => {
+  const costs = lots.map((lot) => num(lot.purchase_price));
+  return costs.length && costs.every((cost) => cost > 0) ? Math.ceil(Math.max(...costs) * 100 - 1e-6) / 100 : 0;
+};
+
 const showDate = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "");
 
 // "₹11 · exp 01/12/2026" / "₹10 · B2"

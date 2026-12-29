@@ -22,7 +22,7 @@ const isSilCompany = (company) => String(company?.name || '').trim().toUpperCase
 // SALONI requisitions are billed at the Retail Price or the staff member's own price, which can't
 // be below the purchase price; it may be above the MRP (priceType 'custom' + customPrice). No Wholesale option.
 const RETAIL_ONLY_COMPANIES = new Set(['SALONI']);
-const isRetailOnlyCompany = (company) => RETAIL_ONLY_COMPANIES.has(String(company?.name || '').trim().toUpperCase());
+export const isRetailOnlyCompany = (company) => RETAIL_ONLY_COMPANIES.has(String(company?.name || '').trim().toUpperCase());
 
 const canApproveBelowTarget = (user) => user?.role === 'admin'
     || user?.permissions?.includes('requisition_target_approval');

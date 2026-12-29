@@ -5,7 +5,8 @@ import PhysicalStockModel from '../models/physicalStockModel.js';
 import { buildCurrentStockDiff } from './currentStockController.js';
 import { activeSchemesFor, freeFor } from './freeGoodsController.js';
 import { getBilledOrderFreeSchemes, getOrderFreeSchemes, markOrderBilled } from './distributorOrderController.js';
-import { takeFromLots } from '../utils/stockLots.js';
+import { isRetailOnlyCompany } from './purchaseRequisitionController.js';
+import { lotKey, minSellingPrice, takeFromLots } from '../utils/stockLots.js';
 import { getCompanyBillPrefix, normalizeInvoiceNumber } from '../utils/invoiceNumber.js';
 
 // DMS Sales > Create Sales (admin only). A bill to a distributor / CNF (Add Distributor) or
@@ -44,6 +45,23 @@ const lineMoney = (qty, rate, gstPercent) => {
     const taxable = money(amount / (1 + num(gstPercent) / 100));
     return { amount, taxable, gst: money(amount - taxable) };
 };
+
+// SALONI bills: an own price can't be below the purchase price of the lots it is sold from (the
+// same rule as its requisitions). `rate` includes GST unless rateBeforeGst is given; `approved` is
+// the before-GST rate of an approved requisition, which stays valid if the cost went up later.
+function checkOwnPrice({ product, lots, rate, rateBeforeGst, gstPercent, approved = 0 }) {
+    const name = product.variant_name || product.product_name || product.product_erp_id;
+    const costs = lots.map((lot) => num(lot?.purchase_price)
+        || num((product.lots || []).find((l) => lot && lotKey(l) === lotKey(lot))?.purchase_price)
+        || num(product.price_per_piece));
+    let minimum = costs.every((cost) => cost > 0) ? minSellingPrice(Math.max(...costs)) : 0;
+    if (approved > 0) minimum = minimum > 0 ? Math.min(minimum, approved) : approved;
+    if (!(minimum > 0)) throw httpError(400, `Purchase price is missing for ${name}, so your own price can't be used. Use the Retail price.`);
+    const tooLow = rateBeforeGst != null ? rateBeforeGst < minimum : rate < money(minimum * (1 + gstPercent / 100));
+    if (tooLow) {
+        throw httpError(400, `Your price for ${name} (after any discount) can't be less than Rs. ${minimum.toFixed(2)} before GST.`);
+    }
+}
 
 export async function companyStock(company, executor = db, lockProducts = null) {
     const dmsImport = await DmsStockModel.getLatestImportByCompanyName(company.name, executor);
@@ -345,7 +363,7 @@ const draftLine = (line) => ({
     availableStock: num(line?.availableStock),
     qty: draftText(line?.qty, 32),
     rate: draftText(line?.rate, 32),
-    priceType: ['retail', 'wholesale'].includes(line?.priceType) ? line.priceType : 'retail',
+    priceType: ['retail', 'wholesale', 'custom'].includes(line?.priceType) ? line.priceType : 'retail',
     retailPrice: num(line?.retailPrice),
     wholesalePrice: num(line?.wholesalePrice),
     mrp: draftText(line?.mrp, 32),
@@ -659,7 +677,10 @@ export const updateSale = async (req, res) => {
             const preferredLot = existing ? savedLotOf(existing) : num(line.mrp) > 0
                 ? { mrp: line.mrp, batchNumber: draftText(line.batchNumber, 100), expiryDate: isoDate(line.expiryDate) }
                 : null;
-            return { key, qty, rate: beforeGst ? Number(rate.toFixed(4)) : money(rate), beforeGst, existing, preferredLot };
+            const newRate = beforeGst ? Number(rate.toFixed(4)) : money(rate);
+            const oldRate = existing && num(beforeGst ? existing.rate_before_gst : existing.rate);
+            const ownPrice = line.priceType === 'custom' && (!existing || newRate !== oldRate);
+            return { key, qty, rate: newRate, beforeGst, existing, preferredLot, ownPrice };
         });
         if (!lines.some((line) => line.rate > 0)) throw httpError(400, 'Add at least one paid item.');
         const { schemes, recorded } = await offersForSaleEdit(sale, saleDate, previous, connection);
@@ -682,14 +703,22 @@ export const updateSale = async (req, res) => {
                 for (const lot of product.lots) lot.pcs = Math.floor(Math.round(lot.pcs * 10000) / 100) / 100;
             }
         }
+        const costStock = isRetailOnlyCompany(company) && lines.some((line) => line.ownPrice)
+            ? current || await companyStock(company, connection) : null;
         const paid = [];
-        for (const { key, qty, rate, beforeGst, existing, preferredLot } of lines) {
+        for (const { key, qty, rate, beforeGst, existing, preferredLot, ownPrice } of lines) {
             const product = existing || current?.get(key);
             if (!product) throw httpError(400, `Product ${key} is unavailable.`);
             const gstPercent = existing ? num(existing.gst_percent) : num(product.gst_percent) || 5;
             const lots = stockChanged ? current.get(key)?.lots || [] : null;
             const available = stockChanged ? takeFromLots(lots, qty, preferredLot) : { taken: [{ lot: preferredLot, qty }], short: 0 };
             if (available.short > 0) throw httpError(400, `Not enough stock for ${product.variant_name || product.product_name || key}.`);
+            if (costStock && ownPrice) {
+                checkOwnPrice({
+                    product: costStock.get(key) || product, lots: available.taken.map(({ lot }) => lot),
+                    rate, rateBeforeGst: beforeGst ? rate : null, gstPercent,
+                });
+            }
             paid.push(...available.taken.map(({ lot, qty: lotQty }) => ({
                 product, lot, qty: lotQty, gstPercent,
                 rate: beforeGst ? money(rate * (1 + gstPercent / 100)) : rate,
@@ -764,6 +793,23 @@ export const createSale = async (req, res) => {
             return lotsByErp.get(key);
         };
 
+        // SALONI: own prices already accepted on the approved requisition being billed.
+        const retailOnly = isRetailOnlyCompany(company);
+        const approvedRates = new Map();
+        if (retailOnly && buyer.buyerType === 'outlet' && requisitionNumber) {
+            const [[requisition]] = await db.execute(
+                `SELECT items FROM purchase_requisitions
+                 WHERE UPPER(requisition_number) = UPPER(?) AND outlet_id = ? AND company_id = ? AND status = 'approved'`,
+                [requisitionNumber, buyer.outletId, companyId]
+            );
+            const items = typeof requisition?.items === 'string' ? JSON.parse(requisition.items) : requisition?.items;
+            for (const item of Array.isArray(items) ? items : []) {
+                if (item.priceType !== 'custom' || !(num(item.rate) > 0)) continue;
+                const key = erpKey(item.product_erp_id);
+                approvedRates.set(key, Math.min(approvedRates.get(key) ?? Infinity, num(item.rate)));
+            }
+        }
+
         // Paid lines: each from its MRP lot (or in selling order), at the rate given.
         const requested = (Array.isArray(req.body?.lines) ? req.body.lines : []).filter((l) => !l.isFree && num(l.qty) > 0);
         if (!requested.length) throw httpError(400, 'Add at least one item.');
@@ -785,6 +831,12 @@ export const createSale = async (req, res) => {
             const preferred = num(line.mrp) > 0 ? { mrp: line.mrp, batchNumber: line.batchNumber, expiryDate: line.expiryDate } : null;
             const { taken, short } = takeFromLots(lotsOf(key), qty, preferred);
             if (short > 0) throw httpError(400, `Not enough stock of ${product.variant_name || product.product_name}: ${qty - short} pcs left.`);
+            if (retailOnly && line.priceType === 'custom') {
+                // The bill form adds 5% GST to its rates.
+                checkOwnPrice({
+                    product, lots: taken.map(({ lot }) => lot), rate, rateBeforeGst, gstPercent: 5, approved: approvedRates.get(key),
+                });
+            }
             taken.forEach(({ lot, qty: lotQty }) => lines.push({ product, lot, qty: lotQty, rate, rateBeforeGst, isFree: false }));
         }
 

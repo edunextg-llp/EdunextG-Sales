@@ -2,7 +2,7 @@
 // "Yes, Create Bill" (frontend/src/layouts/add-sales/components/SalesInvoiceDialog.js), in the DMS look.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MdAdd, MdCheck, MdClose, MdDeleteOutline, MdEdit, MdInventory2, MdReceiptLong } from "react-icons/md";
-import { lotKey, lotLabel, lotPrice, remainingLots, takeFromLots } from "../../utils/stockLots";
+import { lotKey, lotLabel, lotPrice, minOwnPrice, remainingLots, takeFromLots } from "../../utils/stockLots";
 import { apiFetch } from "../../auth";
 import ItemPicker from "../purchase/ItemPicker";
 import { buildInvoiceNumber, getInvoicePrefix, getInvoiceSuffix } from "../../utils/invoicePrefix";
@@ -179,6 +179,27 @@ export default function SalesInvoiceDialog({
     () => stockItems.filter((item) => String(item.product_erp_id || "").trim()),
     [stockItems]
   );
+  // SALONI bills at the Retail price or an own price not below the purchase price: no Wholesale
+  // (same rule as its requisitions; the server checks it too).
+  const retailOnly = !forceWholesale && String(companyName || "").trim().toUpperCase() === "SALONI";
+  const priceTypes = forceWholesale ? [["wholesale", "Wholesale"]]
+    : [["retail", "Retail"], retailOnly ? ["custom", "Own price"] : ["wholesale", "Wholesale"]];
+  // Lowest own price for these lots, in the same terms as the line's rate (a posted bill's rates
+  // include GST). 0 = unknown.
+  const lowestOwnPrice = (line, lots) => {
+    const minimum = minOwnPrice(lots);
+    return postedEdit && !line.rateBeforeGst ? roundMoney(minimum * (1 + (line.gstPercent ?? 5) / 100)) : minimum;
+  };
+  const ownPriceError = (line, lots) => {
+    if (!retailOnly || line.priceType !== "custom") return "";
+    if (!/^\d+(\.\d{1,2})?$/.test(String(line.rate).trim()) || !(Number(line.rate) > 0)) {
+      return "Enter your own price with at most two decimal places.";
+    }
+    const minimum = lowestOwnPrice(line, lots);
+    // A posted bill's lot may be sold out here; the server knows its cost.
+    if (!minimum) return postedEdit ? "" : "The purchase price of this item is missing. Use the Retail price.";
+    return Number(line.rate) < minimum ? `Your price can't be less than the purchase price of ₹${minimum.toFixed(2)}.` : "";
+  };
   const invoicePrefix = postedEdit ? "" : getInvoicePrefix(companyName);
 
   const buildExistingSaleLine = (itemCount, price) => {
@@ -229,6 +250,10 @@ export default function SalesInvoiceDialog({
       pendingLine.priceType = "wholesale";
       pendingLine.rate = pendingLine.wholesalePrice || "";
       pendingLine.rateEdited = false;
+    } else if (retailOnly && pendingLine.priceType === "wholesale") {
+      pendingLine.priceType = "retail";
+      pendingLine.rate = pendingLine.retailPrice || "";
+      pendingLine.rateEdited = false;
     }
     setDraft(pendingLine);
     setEditingIdx(null);
@@ -245,7 +270,7 @@ export default function SalesInvoiceDialog({
       pendingLine,
     });
     setEditPopup({ open: false, index: null, draft: { ...emptyLineItem } });
-  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, initialDraft, initialRemarks, forceWholesale]);
+  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, initialDraft, initialRemarks, forceWholesale, retailOnly]);
 
   const persistDraft = useCallback((key, force = false) => {
     if (!onSaveDraft || editMode) return Promise.resolve(true);
@@ -540,6 +565,18 @@ export default function SalesInvoiceDialog({
     return Math.max(0, orig - used);
   }, [editPopup, stockItems, lineItems, postedEdit]);
 
+  // Lots the edited line is sold from: its own lot, or the item's lots in selling order.
+  const editPopupLots = (() => {
+    const { draft: line, index } = editPopup;
+    const p = stockItems.find((x) => x.product_erp_id === line.productErpId);
+    if (!p) return [];
+    return takeFromLots(remainingLots(p, lineItems, index), Number(line.qty) || 1, Number(line.mrp) > 0 ? line : null)
+      .taken.map(({ lot }) => lot);
+  })();
+  const draftMinimum = retailOnly && draft.priceType === "custom"
+    ? lowestOwnPrice(draft, takeFromLots(draftLots.map((lot) => ({ ...lot })), Number(draft.qty) || 1).taken.map(({ lot }) => lot)) : 0;
+  const editMinimum = retailOnly && editPopup.draft.priceType === "custom" ? lowestOwnPrice(editPopup.draft, editPopupLots) : 0;
+
   const editPopupCalc = calcLine(editPopup.draft, postedEdit);
 
   /* ── handlers ── */
@@ -563,7 +600,7 @@ export default function SalesInvoiceDialog({
       retailPrice: retail,
       wholesalePrice: wholesale,
       gstPercent: Number(product.gst_percent) || 5,
-      rate: forceWholesale ? wholesale || "" : retail || product.mrp || product.price_per_piece || "",
+      rate: forceWholesale ? wholesale || "" : retailOnly ? retail || "" : retail || product.mrp || product.price_per_piece || "",
       rateEdited: false,
     }));
   };
@@ -573,8 +610,8 @@ export default function SalesInvoiceDialog({
     setDraft((prev) => ({
       ...prev,
       priceType,
-      rate: priceType === "wholesale" ? prev.wholesalePrice : prev.retailPrice,
-      rateEdited: false,
+      rate: priceType === "custom" ? "" : priceType === "wholesale" ? prev.wholesalePrice : prev.retailPrice || "",
+      rateEdited: priceType === "custom",
     }));
   };
 
@@ -582,6 +619,7 @@ export default function SalesInvoiceDialog({
     if (!draft.productErpId) return alert("Please select a product.");
     if (!draft.qty || Number(draft.qty) <= 0) return alert("Enter a valid quantity.");
     if (Number(draft.qty) > availableStock) return alert("Qty exceeds available stock.");
+    if (retailOnly && draft.priceType === "retail" && !(Number(draft.rate) > 0)) return alert("This item has no Retail price. Choose Own price.");
     if (!draft.rate || Number(draft.rate) < 0) return alert(forceWholesale ? "Enter a valid wholesale rate." : "Enter a valid rate.");
 
     const p = stockItems.find((x) => x.product_erp_id === draft.productErpId);
@@ -596,6 +634,8 @@ export default function SalesInvoiceDialog({
       const lots = remainingLots(p, lineItems);
       const { taken, short } = takeFromLots(lots, Number(draft.qty));
       if (short > 0) return alert("Qty exceeds available stock.");
+      const priceError = ownPriceError(draft, taken.map(({ lot }) => lot));
+      if (priceError) return alert(priceError);
       if (forceWholesale && !draft.rateEdited
         && taken.some(({ lot }) => !(Number(lot.wholesale_price) || Number(p.wholesale_price)))) {
         return alert("A selected stock lot has no wholesale price. Enter a wholesale rate.");
@@ -615,6 +655,8 @@ export default function SalesInvoiceDialog({
       }));
       setLineItems((prev) => addPaidBillLines(prev, lines, postedEdit));
     } else {
+      const priceError = ownPriceError(draft, []);
+      if (priceError) return alert(priceError);
       setLineItems((prev) => postedEdit ? addPaidBillLines(prev, [payload], true) : [...prev, payload]);
     }
     resetDraft();
@@ -640,6 +682,8 @@ export default function SalesInvoiceDialog({
           wholesalePrice,
           availableStock: Number(product?.total_current_stock_in_pcs ?? item.qty),
         } : {}),
+        // The saved rate is kept as an own price unless the line is at Retail.
+        ...(retailOnly && !item.isFree && item.priceType !== "retail" ? { priceType: "custom" } : {}),
         ...(forceWholesale ? { priceType: "wholesale", wholesalePrice, rate: wholesalePrice || "", rateBeforeGst: true } : {}),
       },
     });
@@ -670,7 +714,7 @@ export default function SalesInvoiceDialog({
         rateBeforeGst: forceWholesale,
         retailPrice: Number(product.retail_price) || 0,
         wholesalePrice,
-        rate: forceWholesale ? wholesalePrice || "" : product.retail_price || product.mrp || product.price_per_piece || prev.draft.rate || "",
+        rate: forceWholesale ? wholesalePrice || "" : retailOnly ? product.retail_price || "" : product.retail_price || product.mrp || product.price_per_piece || prev.draft.rate || "",
         mrp: "",
         batchNumber: "",
         expiryDate: "",
@@ -686,6 +730,12 @@ export default function SalesInvoiceDialog({
     const isExistingPlaceholder = editDraft.productErpId === "__existing_sale__";
     if (!isExistingPlaceholder && Number(editDraft.qty) > editPopupStock) {
       return alert("Qty exceeds available stock.");
+    }
+    if (retailOnly && editDraft.priceType === "retail" && !(Number(editDraft.rate) > 0)) return alert("This item has no Retail price. Choose Own price.");
+    const before = lineItems[index];
+    if (Number(editDraft.rate) !== Number(before?.rate) || editDraft.productErpId !== before?.productErpId) {
+      const priceError = ownPriceError(editDraft, editPopupLots);
+      if (priceError) return alert(priceError);
     }
     if (!editDraft.rate || Number(editDraft.rate) < 0) return alert(forceWholesale ? "Enter a valid wholesale rate." : "Enter a valid rate.");
 
@@ -1090,10 +1140,7 @@ export default function SalesInvoiceDialog({
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wide text-[#0f2a5a]">Price type</span>
               <div className="join w-full">
-                {[
-                  ["retail", "Retail"],
-                  ["wholesale", "Wholesale"],
-                ].filter(([value]) => !forceWholesale || value === "wholesale").map(([value, label]) => (
+                {priceTypes.map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
@@ -1113,6 +1160,7 @@ export default function SalesInvoiceDialog({
                 min="0"
                 step="0.01"
                 className="input input-xs h-7 w-full tabular-nums"
+                readOnly={retailOnly && draft.priceType !== "custom"}
                 value={draft.rate}
                 onChange={(e) => setDraft((p) => ({ ...p, rate: e.target.value, rateEdited: true }))}
                 onKeyDown={(e) => e.key === "Enter" && handleAddItem()}
@@ -1137,6 +1185,11 @@ export default function SalesInvoiceDialog({
               <span>
                 Net <b className="tabular-nums text-base-content">₹{fmt(draftCalc.netTotal)}</b>
               </span>
+              {draftMinimum > 0 && (
+                <span>
+                  Lowest own price <b className="tabular-nums text-base-content">₹{fmt(draftMinimum)}</b>
+                </span>
+              )}
               {draftLots.length > 1 && (
                 <span className="basis-full">
                   Sells in this order (earliest expiry, then lowest MRP):{" "}
@@ -1360,10 +1413,7 @@ export default function SalesInvoiceDialog({
               <div className="flex flex-col gap-1">
                 <span className="text-xs font-medium text-base-content/70">Price type</span>
                 <div className="join w-full">
-                  {[
-                    ["retail", "Retail"],
-                    ["wholesale", "Wholesale"],
-                  ].filter(([value]) => !forceWholesale || value === "wholesale").map(([value, label]) => (
+                  {priceTypes.map(([value, label]) => (
                     <button
                       key={value}
                       type="button"
@@ -1372,7 +1422,7 @@ export default function SalesInvoiceDialog({
                       onClick={() =>
                         setEditPopup((prev) => ({
                           ...prev,
-                          draft: { ...prev.draft, priceType: value, rate: value === "wholesale" ? prev.draft.wholesalePrice : prev.draft.retailPrice },
+                          draft: { ...prev.draft, priceType: value, rate: value === "custom" ? "" : value === "wholesale" ? prev.draft.wholesalePrice : prev.draft.retailPrice },
                         }))
                       }
                     >
@@ -1387,7 +1437,7 @@ export default function SalesInvoiceDialog({
                   type="number"
                   min="0"
                   step="0.01"
-                  readOnly={postedEdit && editDraft.isFree}
+                  readOnly={(postedEdit && editDraft.isFree) || (retailOnly && editDraft.priceType === "retail")}
                   className="input input-xs h-7 w-full tabular-nums"
                   value={editDraft.rate}
                   onChange={(e) => setEditPopup((prev) => ({ ...prev, draft: { ...prev.draft, rate: e.target.value } }))}
@@ -1395,6 +1445,7 @@ export default function SalesInvoiceDialog({
               </label>
               <p className="col-span-2 text-sm text-base-content/70">
                 Net total <b className="tabular-nums text-base-content">₹{fmt(editPopupCalc.netTotal)}</b>
+                {editMinimum > 0 && <> · Lowest own price <b className="tabular-nums text-base-content">₹{fmt(editMinimum)}</b></>}
               </p>
             </div>
             <div className="modal-action">

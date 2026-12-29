@@ -326,6 +326,7 @@ export default function CreateSales({ user }) {
             .map((l) => ({
               productErpId: l.productErpId,
               qty: num(l.qty),
+              priceType: l.priceType,
               ...(l.rateBeforeGst
                 ? { rateBeforeGst: num(l.rate) * discount }
                 : { rate: round2(num(l.rate) * discount * 1.05) }),
@@ -480,6 +481,7 @@ export default function CreateSales({ user }) {
             id: item.saleItemId,
             productErpId: item.productErpId,
             qty: item.qty,
+            priceType: item.priceType,
             ...(item.rateBeforeGst ? { rateBeforeGst: item.rate } : { rate: item.rate }),
             mrp: item.mrp,
             batchNumber: item.batchNumber,
