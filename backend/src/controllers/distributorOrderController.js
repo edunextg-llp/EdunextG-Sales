@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import CompanyModel from '../models/companyModel.js';
+import { parseBillType } from '../utils/billType.js';
 import { companyStock } from './dmsSalesController.js';
 import { activeSchemesFor, freeFor, schemeToday } from './freeGoodsController.js';
 
@@ -32,7 +33,7 @@ export const formatRequisitionNumber = (id) => `DRQ${String(id).padStart(6, '0')
 export const formatOrderNumber = (id) => `ORD${String(id).padStart(6, '0')}`;
 
 const ORDER_SQL = `
-    SELECT o.id, o.order_number, o.distributor_id, o.company_id, o.status, o.price_type, o.requisition_number, o.item_count, o.total_qty,
+    SELECT o.id, o.order_number, o.distributor_id, o.company_id, o.status, o.price_type, o.bill_type, o.requisition_number, o.item_count, o.total_qty,
            o.remarks, o.reject_reason, o.reviewed_by_name, o.dms_sale_id, o.sales_person_id, o.created_by_name,
            DATE_FORMAT(o.reviewed_at, '%Y-%m-%d %H:%i:%s') AS reviewed_at,
            DATE_FORMAT(o.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
@@ -215,6 +216,8 @@ export const portalCreateOrder = async (req, res) => {
         if (!PRICE_TYPES.includes(priceType) || (priceType === 'mrp' && !isCnfCompany(company))) {
             throw httpError(400, 'Choose Retail or Wholesale price.');
         }
+        const billType = parseBillType(req.body?.billType);
+        if (!billType) throw httpError(400, 'Choose Cash or Credit for this order.');
         // Same item twice: one line with the total.
         const byErp = new Map();
         requested.forEach((it) => {
@@ -270,11 +273,11 @@ export const portalCreateOrder = async (req, res) => {
 
         await connection.beginTransaction();
         const [result] = await connection.execute(
-            `INSERT INTO distributor_orders (distributor_id, company_id, price_type, item_count, total_qty, remarks, sales_person_id, created_by_name)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO distributor_orders (distributor_id, company_id, price_type, item_count, total_qty, remarks, sales_person_id, created_by_name, bill_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [distributor.id, company.id, priceType, lines.length, totalQty, String(req.body?.remarks || '').trim().slice(0, 1000) || null,
                 // Placed for the distributor by a sales person (Sales Portal), else null.
-                req.salesPerson?.id ?? null, req.salesPerson?.name ?? null]
+                req.salesPerson?.id ?? null, req.salesPerson?.name ?? null, billType]
         );
         for (const [index, l] of ordered.entries()) {
             await connection.execute(

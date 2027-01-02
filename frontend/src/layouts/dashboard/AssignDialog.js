@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Dialog,
@@ -25,6 +25,8 @@ import MDBox from "components/MDBox";
 import MDButton from "components/MDButton";
 import MDTypography from "components/MDTypography";
 import { viewAssignmentFile } from "utils/assignmentFile";
+import { BILL_TYPE_OPTIONS } from "utils/billType";
+import BillTypeList from "./BillTypeList";
 
 const API = process.env.REACT_APP_API_URL;
 
@@ -43,6 +45,8 @@ const newRow = (uploadMode = false) => {
   return {
     key: rowSeq, workDate: uploadMode ? todayIso() : "", type: uploadMode ? "add_sales" : "",
     companyId: "", marketingStaffId: "", area: "", invoiceFile: null, assignTo: "", remarks: "", requisitionNumber: "", requisitions: [],
+    // Cash / Credit: one per invoice read from the PDF; billType is for a typed SIL requisition number.
+    invoices: [], billType: "",
     // Add Sales: the PDF is uploaded as soon as it is chosen and read to fill Company / Date / Marketing Person.
     uploadedDocument: null, reading: false, readInfo: "",
   };
@@ -220,7 +224,7 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
   // Add Sales + PDF: upload now and read Company, invoice Date and Marketing Person (salesman) from it.
   const readInvoice = async (key, file) => {
     if (!isPdfFile(file)) return;
-    updateRow(key, { reading: true, readInfo: "", uploadedDocument: null });
+    updateRow(key, { reading: true, readInfo: "", uploadedDocument: null, invoices: [] });
     try {
       const uploadedDocument = await uploadInvoiceFile(file);
       updateRow(key, { uploadedDocument });
@@ -266,7 +270,8 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
         updateRow(key, { reading: false, readInfo: "No invoice or requisition number could be read. For SIL, enter the PRQ number manually." });
         return;
       }
-      const patch = { reading: false };
+      const invoices = new Map((info.invoices || []).map((invoice) => [invoice.invoiceNo, { ...invoice, billType: "" }]));
+      const patch = { reading: false, invoices: [...invoices.values()] };
       if (info.invoiceDate) patch.workDate = info.invoiceDate;
       const companyId = info.companyId ? String(info.companyId) : "";
       if (companyId) {
@@ -322,6 +327,17 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
       setMessage({ type: "error", text: `Row ${missingSource + 1}: ${isSil(rows[missingSource]) ? "enter the SIL requisition number." : "upload an invoice PDF."}` });
       return;
     }
+    const missingBillTypes = (row) => {
+      if (row.requisitions.length) return row.requisitions.filter((entry) => !entry.billType).length;
+      if (isSil(row)) return row.billType ? 0 : 1;
+      return row.invoices.filter((invoice) => !invoice.billType).length;
+    };
+    const notChosen = uploadMode ? rows.findIndex((row) => missingBillTypes(row) > 0) : -1;
+    if (notChosen >= 0) {
+      const count = missingBillTypes(rows[notChosen]);
+      setMessage({ type: "error", text: `Row ${notChosen + 1}: choose Cash or Credit for ${count} bill${count === 1 ? "" : "s"}.` });
+      return;
+    }
     setSaving(true);
     const submitted = new Set();
     const submittedRequisitions = new Set();
@@ -343,6 +359,8 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
           if (!uploadMode) form.append("assignTo", row.assignTo || defaultAssignee);
           form.append("remarks", row.remarks);
           if (row.requisitions.length || isSil(row)) form.append("requisitionNumber", entry.requisitionNumber.trim());
+          if (row.requisitions.length || isSil(row)) form.append("billType", entry.billType);
+          else if (uploadMode) form.append("billTypes", JSON.stringify(Object.fromEntries(row.invoices.map((invoice) => [invoice.invoiceNo, invoice.billType]))));
           if (uploadedDocument) Object.entries(uploadedDocument).forEach(([key, value]) => form.append(key, value));
           const path = uploadMode ? "document-assignments/invoice-upload" : "document-assignments";
           const response = await fetch(`${API}/staff/${path}`, { method: "POST", headers: authHeaders(), body: form });
@@ -378,7 +396,7 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
       <DialogContent dividers>
         {uploadMode && (
           <MDTypography variant="caption" display="block" sx={{ mb: 1.5 }}>
-            Upload an invoice PDF or a SIL requisition PDF. SIL bills wait for requisition approval and available stock.
+            Upload an invoice PDF or a SIL requisition PDF, choose Cash or Credit for each bill in the list, then Submit. Sales are added only after you submit. SIL bills wait for requisition approval and available stock.
           </MDTypography>
         )}
         <TableContainer component={Paper} sx={{ boxShadow: "none", border: "1px solid #e5e7eb" }}>
@@ -404,8 +422,17 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
                 const grouped = row.requisitions.length > 0;
                 const groupLabel = (field) => [...new Set(row.requisitions.map((entry) => entry[field]).filter(Boolean))].join(", ") || "—";
                 const requisitionDates = [...new Set(row.requisitions.map((entry) => entry.requisitionDate))];
+                const billItems = grouped
+                  ? row.requisitions.map((entry) => ({
+                    ...entry, id: entry.requisitionNumber, date: showIsoDate(entry.requisitionDate), note: entry.requisitionStatus,
+                  }))
+                  : isSil(row) ? [] : row.invoices.map((invoice) => ({ ...invoice, id: invoice.invoiceNo, date: showIsoDate(invoice.date) }));
+                const setBillTypes = (ids, billType) => updateRow(row.key, grouped
+                  ? { requisitions: row.requisitions.map((entry) => (ids.includes(entry.requisitionNumber) ? { ...entry, billType } : entry)) }
+                  : { invoices: row.invoices.map((invoice) => (ids.includes(invoice.invoiceNo) ? { ...invoice, billType } : invoice)) });
                 return (
-                  <TableRow key={row.key}>
+                  <Fragment key={row.key}>
+                  <TableRow>
                     <TableCell sx={cellSx}>{grouped
                       ? (requisitionDates.length === 1 ? showIsoDate(requisitionDates[0]) : `${requisitionDates.length} requisition dates`)
                       : <input aria-label="Assignment date" type="date" value={row.workDate} min={row.type === "add_sales" && !allowPastDates ? todayIso() : undefined} max={row.type === "add_sales" ? lastAddSalesDay() : undefined} onChange={(e) => {
@@ -487,6 +514,13 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
                           onChange={(e) => updateRow(row.key, { requisitionNumber: e.target.value })}
                           helperText="Billing starts after approval. PDF optional." sx={{ minWidth: 180, mb: 1 }} />
                       )}
+                      {!grouped && isSil(row) && (
+                        <Select value={row.billType} displayEmpty inputProps={{ "aria-label": "Cash or Credit" }}
+                          onChange={(e) => updateRow(row.key, { billType: e.target.value })} sx={{ ...selectSx, mb: 1 }}>
+                          <MenuItem value="" disabled>Cash or Credit *</MenuItem>
+                          {BILL_TYPE_OPTIONS.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+                        </Select>
+                      )}
                       <MDButton component="label" variant="outlined" color="info" size="small" sx={{ whiteSpace: "nowrap" }}>
                         <Icon sx={{ mr: 0.5 }}>upload_file</Icon> {row.invoiceFile ? "Replace PDF" : "Upload invoice"}
                         <input
@@ -501,7 +535,7 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
                               e.target.value = "";
                               return;
                             }
-                            updateRow(row.key, { invoiceFile: file, uploadedDocument: null, readInfo: "", requisitions: [] });
+                            updateRow(row.key, { invoiceFile: file, uploadedDocument: null, readInfo: "", requisitions: [], invoices: [] });
                             e.target.value = ""; // the same file can be chosen again after a cancelled upload
                             if (file && uploadMode) readInvoice(row.key, file);
                           }}
@@ -511,16 +545,6 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
                         <MDTypography variant="caption" display="block" color="text" sx={{ mt: 0.5, maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {row.invoiceFile.name}
                         </MDTypography>
-                      )}
-                      {grouped && (
-                        <details style={{ marginTop: 6, fontSize: 13 }}>
-                          <summary style={{ cursor: "pointer" }}>{row.requisitions.length} SIL requisition(s)</summary>
-                          <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
-                            {row.requisitions.map((entry) => (
-                              <li key={entry.requisitionNumber}>{entry.requisitionNumber} · {showIsoDate(entry.requisitionDate)} · {entry.requisitionStatus}</li>
-                            ))}
-                          </ul>
-                        </details>
                       )}
                       {row.reading && (
                         <MDTypography variant="caption" display="block" color="info" sx={{ mt: 0.25 }}>Reading the PDF…</MDTypography>
@@ -571,6 +595,14 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
                       </Tooltip>
                     </TableCell>
                   </TableRow>
+                  {uploadMode && billItems.length > 0 && (
+                    <TableRow>
+                      <TableCell colSpan={7} sx={{ pt: 0, pb: 2 }}>
+                        <BillTypeList items={billItems} label={grouped ? "SIL requisition" : "invoice"} onChange={setBillTypes} disabled={saving} />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  </Fragment>
                 );
               })}
             </TableBody>
@@ -629,7 +661,7 @@ function AssignDialog({ open, onClose, companies, uploadMode, allowPastDates }) 
       </DialogContent>
       <DialogActions>
       <MDButton color="dark" variant="outlined" onClick={handleClose}>Close</MDButton>
-        <MDButton color="info" variant="gradient" disabled={saving} onClick={handleSave}>{saving ? "Submitting…" : uploadMode ? "Queue Add Sales" : "Submit assignment"}</MDButton>
+        <MDButton color="info" variant="gradient" disabled={saving} onClick={handleSave}>{saving ? "Submitting…" : uploadMode ? "Submit" : "Submit assignment"}</MDButton>
       </DialogActions>
     </Dialog>
   );

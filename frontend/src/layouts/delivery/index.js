@@ -16,6 +16,7 @@ import {
   useSalesPolling,
 } from "utils/salesSync";
 import { formatBpSaleId } from "utils/saleId";
+import { billTypeLabel } from "utils/billType";
 import { ROWS_PER_PAGE } from "utils/tablePagination";
 import {
   Card, Field, Icon, Modal, PageHeader, Pagination, SearchBox, Segmented, StatBox, TriCheck, btn, fieldClass,
@@ -105,6 +106,7 @@ function Delivery() {
             <td>${escapeHtml(row.outlet_erp_id || "N/A")}</td>
             <td>${escapeHtml(row.sticker_number || "N/A")}</td>
             <td>${escapeHtml(row.invoice_number || "N/A")}</td>
+            <td>${escapeHtml(billTypeLabel(row.bill_type))}</td>
             <td class="right">Rs. ${Number(row.price || 0).toFixed(2)}</td>
             <td>${row.item_count || "N/A"}</td>
             <td>${escapeHtml(row.delivery_boy_name || "N/A")}</td>
@@ -163,6 +165,7 @@ function Delivery() {
             <th>ERP ID</th>
             <th>Sale ID</th>
             <th>Invoice No</th>
+            <th>Bill Type</th>
             <th class="right">Price</th>
             <th>Items</th>
             <th>Delivery Boy</th>
@@ -645,6 +648,7 @@ function Delivery() {
                   {["Staff", "Company", "Outlet", "Area", "ERP ID"].map((h) => <th key={h} className={`${head} text-left`}>{h}</th>)}
                   <th className={`${head} text-center`}>Sale ID</th>
                   <th className={`${head} text-center`}>Invoice no</th>
+                  <th className={`${head} text-center`}>Bill type</th>
                   <th className={`${head} text-right`}>Price</th>
                   {["Items", "Packed", "Boxes", "Packets"].map((h) => <th key={h} className={`${head} text-center`}>{h}</th>)}
                   {activeTab === "out_for_delivery" && (
@@ -697,6 +701,7 @@ function Delivery() {
                           <span className="mt-0.5 block whitespace-nowrap font-sans text-[10.5px] font-bold text-amber-700">Suspense requested</span>
                         )}
                       </td>
+                      <td className={`${td} whitespace-nowrap text-center font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                       <td className={`${td} whitespace-nowrap text-right font-bold tabular-nums`}>₹{Number(row.price).toFixed(2)}</td>
                       <td className={`${td} text-center tabular-nums`}>{row.item_count || "N/A"}</td>
                       <td className={`${td} text-center tabular-nums`}>{row.packed_item_count || row.item_count || "N/A"}</td>
@@ -762,7 +767,7 @@ function Delivery() {
                   );
                 }) : (
                   <tr>
-                    <td colSpan={19} className="px-4 py-14 text-center text-[13px] text-slate-400">
+                    <td colSpan={20} className="px-4 py-14 text-center text-[13px] text-slate-400">
                       {activeTab === "suspense" ? "No bills in Suspense." : "No deliveries found."}
                     </td>
                   </tr>

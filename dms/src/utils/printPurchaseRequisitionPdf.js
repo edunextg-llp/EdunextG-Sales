@@ -1,3 +1,4 @@
+import { billTypeLabel } from "./billType";
 import ejs from "ejs/ejs.min.js";
 
 import purchaseRequisitionPrintTemplate from "./purchaseRequisitionPrintTemplate";
@@ -150,6 +151,7 @@ const renderPurchaseRequisition = (requisition) => {
     totals,
     amountInWords: numberToIndianWords(payable),
     remarks: requisition.company_name ? `Company: ${requisition.company_name}` : "—",
+    billType: billTypeLabel(requisition.bill_type),
     roundOff: fmt(0),
   });
 };

@@ -9,6 +9,7 @@ import {
   printPurchaseRequisitionPdf,
   printPurchaseRequisitionsPdf,
 } from "utils/printPurchaseRequisitionPdf";
+import { billTypeLabel } from "utils/billType";
 import {
   Badge, Card, EmptyState, Icon, Modal, Notice, PageHeader, STATUS_TONE, Segmented, Spinner, TriCheck, btn, td, th,
 } from "components/tw";
@@ -125,7 +126,7 @@ function RequestDialog({ request, isAdmin, canDecide, onClose, onDecide }) {
                 <th className={`${th} w-10`}>
                   <TriCheck checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={() => setSelected(allSelected ? [] : ids)} label="Select all requisitions" />
                 </th>
-                {["#", "Requisition no", "Outlet", "Area", "Items", "Total qty", "Value", "Status", ""].map((heading) => (
+                {["#", "Requisition no", "Outlet", "Area", "Items", "Total qty", "Value", "Cash / Credit", "Status", ""].map((heading) => (
                   <th key={heading} className={th}>{heading}</th>
                 ))}
               </tr>
@@ -151,6 +152,7 @@ function RequestDialog({ request, isAdmin, canDecide, onClose, onDecide }) {
                   <td className={`${td} tabular-nums`}>{row.item_count}</td>
                   <td className={`${td} tabular-nums`}>{Number(row.total_quantity || 0).toFixed(2)}</td>
                   <td className={`${td} tabular-nums font-semibold`}>{money(row.total_amount)}</td>
+                  <td className={td}>{billTypeLabel(row.bill_type)}</td>
                   <td className={td}><Badge tone={STATUS_TONE[row.status || "pending"]}>{row.status || "pending"}</Badge></td>
                   <td className={td}>
                     <button type="button" className={`${btn.icon} hover:text-blue-700`} title="View / print" aria-label="View / print" onClick={() => printPurchaseRequisitionPdf(row)}>

@@ -8,6 +8,7 @@ import { buildCurrentStockDiff } from './currentStockController.js';
 import { minSellingPrice, takeFromLots } from '../utils/stockLots.js';
 import { activeSchemesFor, freeFor } from './freeGoodsController.js';
 import { isFreeGoodsErp } from '../utils/freeGoods.js';
+import { parseBillType } from '../utils/billType.js';
 
 // Today's date in India (the business day), as YYYY-MM-DD.
 const indiaToday = () => new Intl.DateTimeFormat('en-CA', {
@@ -89,6 +90,8 @@ export const create = async (req, res) => {
         if (!company || !staffId || !outletId || !requested.length) {
             return res.status(400).json({ error: 'Company, staff, outlet, and items are required.' });
         }
+        const billType = parseBillType(req.body?.billType);
+        if (!billType) return res.status(400).json({ error: 'Choose Cash or Credit for this requisition.' });
         if (req.user?.role === 'staff' && !req.user.companyIds?.map(Number).includes(companyId)) {
             return res.status(403).json({ error: 'This company is not assigned to your staff account.' });
         }
@@ -259,6 +262,7 @@ export const create = async (req, res) => {
             totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
             totalAmount: items.reduce((sum, item) => sum + item.amount, 0),
             status: needsFinalSubmit ? 'draft' : 'pending',
+            billType,
         });
         return res.status(201).json({
             message: needsFinalSubmit

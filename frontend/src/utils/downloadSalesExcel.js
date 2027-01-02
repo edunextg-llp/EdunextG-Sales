@@ -1,3 +1,5 @@
+import { billTypeLabel } from "./billType";
+
 export const sortSalesByInvoice = (rows) => [...rows].sort((a, b) => {
   const left = String(a.invoice_number ?? "").trim();
   const right = String(b.invoice_number ?? "").trim();
@@ -29,6 +31,7 @@ export async function createSalesWorkbook(rows, columns) {
       location_name: String(row.location_name || ""),
       sale_date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.split("-").reverse().join("-") : date,
       invoice_number: String(row.invoice_number ?? ""),
+      bill_type: billTypeLabel(row.bill_type, ""),
       price: Number.isFinite(price) ? price : null,
     });
   });

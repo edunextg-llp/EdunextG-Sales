@@ -5,6 +5,7 @@ export const unupdatedPaymentColumns = [
   { header: "Staff Name", key: "staff_name", width: 25 },
   { header: "Area", key: "location_name", width: 25 },
   { header: "Outlet Name", key: "outlet_name", width: 35 },
+  { header: "Bill Type", key: "bill_type", width: 12 },
   { header: "Invoice Price", key: "price", width: 18 },
 ];
 

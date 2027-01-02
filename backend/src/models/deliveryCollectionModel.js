@@ -124,7 +124,7 @@ class DeliveryCollectionModel {
                     CASE WHEN assigned_bill.sale_id IS NOT NULL THEN 'taken_bill' ELSE 'delivery' END AS collection_source,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
-                    ss.invoice_number, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id,
+                    ss.invoice_number, ss.bill_type, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id,
                     sc.location_name, COALESCE(c.name, 'Company not assigned') AS company_name
              FROM staff_sales ss
              INNER JOIN staff_counters sc ON sc.id = ss.outlet_id
@@ -321,7 +321,7 @@ class DeliveryCollectionModel {
                     DATE_FORMAT(dbc.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
                     DATE_FORMAT(dbc.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
-                    ss.invoice_number, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id,
+                    ss.invoice_number, ss.bill_type, ss.credit_photo_url, sc.outlet_name, sc.outlet_erp_id,
                     COALESCE(c.name, 'Company not assigned') AS company_name,
                     GREATEST(0, ss.price + ss.bounce_charges - COALESCE(cancelled.total, 0) - COALESCE(paid.total, 0) - COALESCE(cheques.total, 0)) AS max_amount,
                     COALESCE(credit_due.credit_amount, 0) AS credit_amount

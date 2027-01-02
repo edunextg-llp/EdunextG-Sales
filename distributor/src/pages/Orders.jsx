@@ -1,3 +1,4 @@
+import { BILL_TYPE_OPTIONS, billTypeLabel } from "@/lib/billType";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
@@ -102,6 +103,7 @@ function NewOrder({ onPlaced }) {
   const [onlyOffers, setOnlyOffers] = useState(false);
   const [cart, setCart] = useState({}); // productErpId -> qty string
   const [remarks, setRemarks] = useState("");
+  const [billType, setBillType] = useState("");
   const [busy, setBusy] = useState(false);
   const cartRef = useRef(null);
 
@@ -166,15 +168,17 @@ function NewOrder({ onPlaced }) {
   const submit = async () => {
     if (!lines.length) return toast.error("Enter a quantity for at least one item.");
     if (lines.some((line) => priceOf(line.item) <= 0)) return toast.error("A selected item is missing its wholesale price.");
+    if (!billType) return toast.error("Choose Cash or Credit for this order.");
     setBusy(true);
     try {
       const res = await api("/orders", {
         method: "POST",
-        body: { items: lines.map((l) => ({ productErpId: l.item.productErpId, qty: l.pcs })), remarks, priceType },
+        body: { items: lines.map((l) => ({ productErpId: l.item.productErpId, qty: l.pcs })), remarks, priceType, billType },
       });
       toast.success(res.message);
       setCart({});
       setRemarks("");
+      setBillType("");
       onPlaced();
     } catch (err) {
       toast.error(err.message);
@@ -361,6 +365,24 @@ function NewOrder({ onPlaced }) {
           </div>
 
           <div className="grid gap-1.5">
+            <Label>Cash or credit *</Label>
+            <div className="flex gap-2" role="radiogroup" aria-label="Cash or credit">
+              {BILL_TYPE_OPTIONS.map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={billType === option.value}
+                  variant={billType === option.value ? "default" : "outline"}
+                  className="flex-1"
+                  onClick={() => setBillType(option.value)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-1.5">
             <Label htmlFor="order-remarks">Note for the company (optional)</Label>
             <Input id="order-remarks" maxLength={1000} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
           </div>
@@ -426,6 +448,7 @@ function OrderCard({ order, sr, onCancel, profile }) {
               {st.label}
             </Badge>
             <Badge variant="outline">{priceTypeLabel(order.price_type)} price</Badge>
+            {order.bill_type && <Badge variant="outline">{billTypeLabel(order.bill_type)}</Badge>}
           </div>
           <div className="text-xs text-muted-foreground">
             {showDate(order.created_at)} · {order.item_count} item{order.item_count === 1 ? "" : "s"} · {qty(order.total_qty)} pcs

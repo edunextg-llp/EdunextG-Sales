@@ -344,6 +344,7 @@ export async function createSalesFromRequest(request) {
                 deliveryBoyId: null,
                 vehicleNo: null,
                 paymentMode: 'cash',
+                billType: sale.billType || null,
                 lineItems: Array.isArray(sale.lineItems) ? sale.lineItems : [],
             });
         }
@@ -403,6 +404,7 @@ async function cancelSalesFromRequest(request, rejectedBy, note) {
                 invoiceNumber,
                 itemCount: Number(sale.itemCount) || 0,
                 price: Number(sale.price) || 0,
+                billType: sale.billType || null,
                 lineItems: Array.isArray(sale.lineItems) ? sale.lineItems : [],
             }, { remark });
             cancelled.push(invoiceNumber);

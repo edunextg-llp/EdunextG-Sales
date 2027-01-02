@@ -125,6 +125,7 @@ const purchaseRequisitionPrintTemplate = String.raw`<!DOCTYPE html>
             <div class="line"><span class="label">Requisition No:-</span> <span class="value"><%= requisitionNumber %></span></div>
             <div class="line"><span class="label">Invoice No:-</span> <span class="value"><%= invoiceNumber %></span></div>
             <div class="line"><span class="label">Date:-</span> <span class="value"><%= invoiceDate %></span></div>
+            <div class="line"><span class="label">Bill Type:-</span> <span class="value"><%= billType %></span></div>
             <div class="line"><span class="label">Phone No:-</span> <span class="value"><%= sellerPhone %></span></div>
           </div>
         </div>

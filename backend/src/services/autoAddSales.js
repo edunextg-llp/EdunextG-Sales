@@ -8,7 +8,8 @@ import OtherDaySaleRequestModel, { isTodaysBit, todayDate, todayDayName } from '
 import OverdueSaleRequestModel, { cleanSaleForRequest, getOverdueOutlets, SELF_APPROVE_OVERDUE_DAYS } from '../models/overdueSaleRequestModel.js';
 import { createSalesFromRequest } from '../controllers/overdueSaleRequestController.js';
 import { approvalRouteFor, canUseOwnOverduePermission } from '../utils/permissionKeys.js';
-import { companyInvoiceNo, dropsInPrefix } from '../utils/pdfInvoiceNumbers.js';
+import { parseBillType } from '../utils/billType.js';
+import { companyInvoiceNo, dropsInPrefix, normalizeInvoiceNo } from '../utils/pdfInvoiceNumbers.js';
 
 // Auto Add Sales.
 // Every invoice in the PDF of a Dashboard > Assign "Add Sales" task is created in Add Sales from the
@@ -217,6 +218,8 @@ async function processInvoice(task, detail, actor, ownApproval = null) {
         itemCount: Number(detail.itemCount),
         price: Math.round(Number(detail.amount) * 100) / 100,
     };
+    sale.billType = parseBillType(parseJson(task.bill_types)?.[normalizeInvoiceNo(detail.invoiceNo)])
+        || parseBillType(requisition?.bill_type);
     const base = { outletId: sale.outletId, outletName: outlet.outlet_name, staffId, amount: sale.price };
     const outletInfo = {
         outletId: sale.outletId, outletErpId: outlet.outlet_erp_id || '', outletName: outlet.outlet_name || '',
@@ -348,7 +351,7 @@ function checkDate(saleDate, base, allowPast = false) {
 }
 
 const TASK_SELECT = `SELECT a.id, a.status, a.assignment_type, a.company_id, a.marketing_staff_id, a.assignee_type, a.assignee_id,
-        a.invoice_details, a.auto_sales, a.sil_requisition_number, a.allow_past_sale_date,
+        a.invoice_details, a.auto_sales, a.bill_types, a.sil_requisition_number, a.allow_past_sale_date,
         DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, c.name AS company_name
      FROM document_assignments a
      LEFT JOIN companies c ON c.id = a.company_id`;
@@ -426,6 +429,7 @@ export async function listOwnApprovals(assigneeType, assigneeId) {
                 assignmentId: task.id, invoiceNumber, companyName: task.company_name,
                 invoiceDate: detail.date || null, outletName: result.outletName || detail.outletName,
                 amount: result.amount ?? detail.amount, itemCount: detail.itemCount,
+                billType: parseBillType(parseJson(task.bill_types)?.[normalizeInvoiceNo(detail.invoiceNo)]),
                 kind: result.kind, days: result.days || null, reason: result.reason,
             });
         });

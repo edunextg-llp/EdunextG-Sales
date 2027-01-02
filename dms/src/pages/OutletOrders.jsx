@@ -1,3 +1,4 @@
+import { billTypeLabel } from "../utils/billType";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { MdCheck, MdClose, MdPointOfSale, MdPrint, MdRefresh, MdSend, MdTaskAlt, MdVisibility } from "react-icons/md";
@@ -221,7 +222,7 @@ function DayDialog({ group, onClose, canCreateSales, onCreateSales, canApprove, 
   };
 
   const headings = [
-    "#", "Requisition No.", "Outlet", "Area", "Items", "Total Qty", "Value", "Total Payable", "Status",
+    "#", "Requisition No.", "Outlet", "Area", "Items", "Total Qty", "Value", "Total Payable", "Cash / Credit", "Status",
     ...(isAdmin ? ["Approved / Rejected By"] : []), "Invoice No.", "View", ...(canApprove ? ["Action"] : []),
   ];
 
@@ -305,6 +306,7 @@ function DayDialog({ group, onClose, canCreateSales, onCreateSales, canApprove, 
                   <td className="tabular-nums">{Number(row.total_quantity || 0).toFixed(2)}</td>
                   <td className="tabular-nums">{money(row.total_amount)}</td>
                   <td className="font-semibold tabular-nums">{money(payable(row))}</td>
+                  <td>{billTypeLabel(row.bill_type)}</td>
                   <td>
                     <span className={`badge badge-sm ${STATUS_BADGE[row.status || "pending"] || ""}`}>{row.status || "pending"}</span>
                   </td>
@@ -572,6 +574,7 @@ export default function OutletOrders({ user }) {
           { header: "Total Qty", key: "total_quantity", width: 11, type: "number", total: true },
           { header: "Value", key: "total_amount", width: 13, type: "money", total: true },
           { header: "Total Payable", value: (r) => Math.round(payable(r) * 100) / 100, width: 14, type: "money", total: true },
+          { header: "Cash / Credit", value: (r) => billTypeLabel(r.bill_type, ""), width: 12 },
           { header: "Status", value: (r) => r.status || "pending", width: 11 },
           ...(isAdmin
             ? [

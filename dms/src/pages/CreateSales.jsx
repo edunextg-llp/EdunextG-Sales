@@ -1,3 +1,4 @@
+import { billTypeLabel } from "../utils/billType";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { MdAdd, MdCalendarMonth, MdDeleteOutline, MdEdit, MdPrint, MdRefresh, MdSearch } from "react-icons/md";
@@ -298,7 +299,7 @@ export default function CreateSales({ user }) {
   // include GST, so nothing is added), less the flat
   // discount; the bill is saved with that GST-inclusive rate per piece. Free lines are worked
   // out again by the server. Paid later from the bills list (Record payment).
-  const submitBill = async ({ invoiceNumber, requisitionNumber, remarks, lineItems = [], totals, ratesInclGst, addAnother }) => {
+  const submitBill = async ({ invoiceNumber, requisitionNumber, billType, remarks, lineItems = [], totals, ratesInclGst, addAnother }) => {
     if (!company || !buyer) {
       alert("Choose the company and the buyer first.");
       return false;
@@ -335,6 +336,7 @@ export default function CreateSales({ user }) {
               batchNumber: l.batchNumber,
               expiryDate: l.expiryDate,
             })),
+          billType,
           paymentMode: "credit",
           paidAmount: 0,
           remarks,
@@ -466,7 +468,7 @@ export default function CreateSales({ user }) {
     }
   };
 
-  const submitSaleEdit = async ({ invoiceNumber, remarks, lineItems }) => {
+  const submitSaleEdit = async ({ invoiceNumber, billType, remarks, lineItems }) => {
     const { sale } = editingSale;
     setSaving(true);
     try {
@@ -476,6 +478,7 @@ export default function CreateSales({ user }) {
         body: JSON.stringify({
           invoiceNumber,
           saleDate: editingSaleDate,
+          billType,
           remarks,
           revision: Number(sale.edit_revision),
           lines: lineItems.filter((item) => !item.isFree).map((item) => ({
@@ -532,6 +535,7 @@ export default function CreateSales({ user }) {
             { header: "Buyer type", value: (s) => (s.buyer_type === "outlet" ? "Outlet" : "Distributor / CNF"), width: 16 },
             { header: "Buyer", key: "buyer_name", width: 28 },
             { header: "Code", key: "buyer_code", width: 12 },
+            { header: "Cash / Credit", value: (s) => billTypeLabel(s.bill_type, ""), width: 12 },
             { header: "Qty", key: "total_qty", width: 9, type: "number", total: true },
             { header: "Taxable", key: "taxable_amount", width: 13, type: "money", total: true },
             { header: "GST", key: "gst_amount", width: 11, type: "money", total: true },
@@ -808,6 +812,7 @@ export default function CreateSales({ user }) {
                   <th>Date</th>
                   <th>Invoice</th>
                   <th>Buyer</th>
+                  <th>Cash / Credit</th>
                   <th className="text-right">Qty</th>
                   <th className="text-right">Total</th>
                   <th className="text-right">Paid</th>
@@ -834,6 +839,7 @@ export default function CreateSales({ user }) {
                           {!companyId && s.company_name ? ` · ${s.company_name}` : ""}
                         </div>
                       </td>
+                      <td>{billTypeLabel(s.bill_type)}</td>
                       <td className="text-right tabular-nums">{showQty(s.total_qty)}</td>
                       <td className="text-right font-semibold tabular-nums">{rupees(s.total_amount)}</td>
                       <td className="text-right tabular-nums">{rupees(s.paid_amount)}</td>
@@ -887,6 +893,7 @@ export default function CreateSales({ user }) {
           invoiceNumber={editingSale.sale.invoice_number}
           initialLineItems={editingSale.lines}
           initialRemarks={editingSale.sale.remarks || ""}
+          initialBillType={editingSale.sale.bill_type || ""}
           paidAmount={editingSale.sale.paid_amount}
           submitting={saving}
           onSubmit={submitSaleEdit}

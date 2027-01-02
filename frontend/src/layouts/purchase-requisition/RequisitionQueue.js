@@ -9,6 +9,7 @@ import MDBox from "components/MDBox";
 import MDButton from "components/MDButton";
 import MDInput from "components/MDInput";
 import MDTypography from "components/MDTypography";
+import { billTypeLabel } from "utils/billType";
 import { printPurchaseRequisitionPdf } from "utils/printPurchaseRequisitionPdf";
 
 const API = process.env.REACT_APP_API_URL;
@@ -158,7 +159,7 @@ function DayCard({ day, expanded, onToggle, onSubmit, onDelete, deletingId }) {
             <Table size="small">
               <TableHead sx={{ display: "table-header-group" }}>
                 <TableRow>
-                  {["Requisition No", "Outlet", "Items", "Value", "Status", ""].map((heading) => (
+                  {["Requisition No", "Outlet", "Items", "Value", "Cash / Credit", "Status", ""].map((heading) => (
                     <TableCell key={heading} sx={{ fontWeight: 700, fontSize: 13 }}>{heading}</TableCell>
                   ))}
                 </TableRow>
@@ -170,6 +171,7 @@ function DayCard({ day, expanded, onToggle, onSubmit, onDelete, deletingId }) {
                     <TableCell sx={{ fontSize: 13 }}>{row.outlet_name}</TableCell>
                     <TableCell sx={{ fontSize: 13 }}>{row.item_count}</TableCell>
                     <TableCell sx={{ fontSize: 13 }}>{money(row.total_amount)}</TableCell>
+                    <TableCell sx={{ fontSize: 13 }}>{billTypeLabel(row.bill_type)}</TableCell>
                     <TableCell sx={{ fontSize: 13, textTransform: "capitalize" }}>
                       {row.status === "draft" ? "In queue" : row.status}
                     </TableCell>

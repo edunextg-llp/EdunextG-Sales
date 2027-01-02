@@ -15,6 +15,7 @@ import AssignDialog from "layouts/dashboard/AssignDialog";
 import { useAuth } from "context/AuthContext";
 import { useCompanyTypeLookup } from "utils/companyTypes";
 import ReviewDialog from "layouts/overdue-requests/components/ReviewDialog";
+import { BILL_TYPE_OPTIONS, billTypeLabel } from "utils/billType";
 import { getInvoicePrefix, getInvoiceSuffix, buildInvoiceNumber } from "utils/invoicePrefix";
 import {
   Badge, Card, Field, Icon, Modal, Notice, PageHeader, SearchSelect, btn, fieldClass,
@@ -115,6 +116,7 @@ function AddSales() {
     rowIndex: 0,
     requisitionNumber: "",
   });
+  const [billTypeRequest, setBillTypeRequest] = useState(null);
   const [requisitionLookupNumber, setRequisitionLookupNumber] = useState("");
   const [loadingRequisition, setLoadingRequisition] = useState(false);
   const [manualOutletIds, setManualOutletIds] = useState([]);
@@ -128,7 +130,7 @@ function AddSales() {
 
   const API = (process.env.REACT_APP_API_URL);
   const isCnfStaff = selectedStaff?.staff_type === "cnf";
-  const emptySaleRow = { itemCount: "", invoiceNumber: "", price: "", deliveryBoyId: "", vehicleNo: "" };
+  const emptySaleRow = { itemCount: "", invoiceNumber: "", price: "", billType: "", deliveryBoyId: "", vehicleNo: "" };
 
   const outletKey = (id) => String(id);
 
@@ -227,6 +229,7 @@ function AddSales() {
     invoiceNumber: s.invoice_number,
     stickerNumber: s.sticker_number,
     paymentMode: s.payment_mode,
+    billType: s.bill_type || "",
     amount: s.price,
     deliveryBoyName: s.delivery_boy_name || "",
     vehicleNo: s.vehicle_no || "",
@@ -520,18 +523,24 @@ function AddSales() {
   ), [otherDayRequests, selectedStaff, selectedDate]);
 
   // Create exactly the invoice(s) the admin approved, even after a page refresh.
-  const createFromApprovedRequest = async (request) => {
+  const createFromApprovedRequest = async (request, billType = "") => {
     const payload = request.sales_payload;
     if (!payload?.sales?.length) {
       alert("This request has no saved invoice. Select the staff and outlet and enter the invoice again.");
       return;
     }
+    // A request sent before Cash / Credit was added: ask for it now.
+    if (!billType && payload.sales.some((sale) => !sale.billType)) {
+      setBillTypeRequest(request);
+      return;
+    }
+    setBillTypeRequest(null);
     setCreatingRequestId(request.id);
     try {
       const response = await fetch(`${API}/staff/${request.staff_id}/sales`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: request.sale_date, companyName: payload.companyName || "", sales: payload.sales }),
+        body: JSON.stringify({ date: request.sale_date, companyName: payload.companyName || "", sales: payload.sales.map((sale) => ({ ...sale, billType: sale.billType || billType })) }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Failed to create the invoice.");
@@ -729,6 +738,7 @@ function AddSales() {
             invoiceNumber: String(sale.invoiceNumber).trim(),
             itemCount: sale.itemCount,
             price: sale.price,
+            billType: sale.billType,
             lineItems: sale.lineItems || [],
           }),
         });
@@ -1101,9 +1111,11 @@ function AddSales() {
       ));
       setSalesData((prev) => ({
         ...prev,
-        [outletKey(requisitionOutlet.id)]: prev[outletKey(requisitionOutlet.id)]?.length
+        // The requisition's Cash / Credit fills the first row in case it is entered by hand.
+        [outletKey(requisitionOutlet.id)]: (prev[outletKey(requisitionOutlet.id)]?.length
           ? prev[outletKey(requisitionOutlet.id)]
-          : [{ ...emptySaleRow }],
+          : [{ ...emptySaleRow }]
+        ).map((row, i) => (i === 0 ? { ...row, billType: data.requisition.bill_type || row.billType } : row)),
       }));
       setRequisitionLookupNumber("");
       openBillChoiceDialog(requisitionOutlet, 0, data.requisition.requisition_number);
@@ -1155,6 +1167,10 @@ function AddSales() {
       alert("Enter a valid No. of Item, Invoice No., and Invoice Amount for every manual row.");
       return;
     }
+    if (filledRows.some((row) => !row.billType)) {
+      alert("Choose Cash or Credit for every manual row.");
+      return;
+    }
     if (hasDuplicateInvoiceNumbers(filledRows.map((row) => row.invoiceNumber))) {
       alert("Same invoice number already exists. Please use unique invoice numbers.");
       return;
@@ -1169,6 +1185,7 @@ function AddSales() {
           itemCount: Number(row.itemCount),
           invoiceNumber: row.invoiceNumber.trim(),
           price: Number(row.price),
+          billType: row.billType,
         })),
       },
       [Number(outletId)]
@@ -1202,6 +1219,7 @@ function AddSales() {
       initialItemCount: row.itemCount ?? "",
       initialPrice: row.amount ?? "",
       initialLineItems: storedLineItems,
+      initialBillType: row.billType || "",
     });
   };
 
@@ -1212,15 +1230,16 @@ function AddSales() {
       itemCount: String(row.itemCount ?? ""),
       invoiceNumber: row.invoiceNumber || "",
       price: String(row.amount ?? ""),
+      billType: row.billType || "",
     });
   };
 
   const closeManualEditDialog = () => {
-    setManualEditDialog({ open: false, sale: null, itemCount: "", invoiceNumber: "", price: "" });
+    setManualEditDialog({ open: false, sale: null, itemCount: "", invoiceNumber: "", price: "", billType: "" });
   };
 
   const handleManualEditSave = async () => {
-    const { sale, itemCount, invoiceNumber, price } = manualEditDialog;
+    const { sale, itemCount, invoiceNumber, price, billType } = manualEditDialog;
     const parsedItemCount = Number(itemCount);
     const parsedPrice = Number(price);
     if (!sale) return;
@@ -1242,6 +1261,7 @@ function AddSales() {
           itemCount: parsedItemCount,
           invoiceNumber: invoiceNumber.trim(),
           price: parsedPrice,
+          billType,
         }),
       });
       if (!response.ok) {
@@ -1268,6 +1288,7 @@ function AddSales() {
     requisitionNumber,
     itemCount,
     price,
+    billType,
     addAnother,
     lineItems = [],
   }) => {
@@ -1295,6 +1316,7 @@ function AddSales() {
             invoiceNumber: invoiceNumber.trim(),
             itemCount: parseInt(itemCount, 10),
             price: parseFloat(price),
+            billType,
           }),
         });
         if (response.ok) {
@@ -1344,6 +1366,7 @@ function AddSales() {
           itemCount: parseInt(itemCount, 10),
           invoiceNumber,
           price: parseFloat(price),
+          billType,
           requisitionNumber: requisitionNumber || invoiceDialog.requisitionNumber || "",
           lineItems: Array.isArray(lineItems) ? lineItems : [],
         },
@@ -1564,11 +1587,11 @@ function AddSales() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full table-fixed border-collapse" style={{ minWidth: invoicePrefix ? 960 : 720 }}>
+              <table className="w-full table-fixed border-collapse" style={{ minWidth: invoicePrefix ? 1080 : 840 }}>
                 <colgroup>
                   {(invoicePrefix
-                    ? ["5%", "16%", "10%", "11%", "10%", "23%", "13%", "12%"] // wider Invoice No. for the fixed prefix
-                    : ["5%", "19%", "12%", "13%", "12%", "14%", "13%", "12%"]
+                    ? ["4%", "15%", "9%", "9%", "8%", "21%", "11%", "11%", "12%"] // wider Invoice No. for the fixed prefix
+                    : ["4%", "17%", "10%", "11%", "10%", "14%", "12%", "10%", "12%"]
                   ).map((width, i) => (
                     // eslint-disable-next-line react/no-array-index-key
                     <col key={i} style={{ width }} />
@@ -1583,15 +1606,16 @@ function AddSales() {
                     <th className={`${head} text-center`}>No. of item</th>
                     <th className={`${head} text-center`}>Invoice no.</th>
                     <th className={`${head} text-center`}>Invoice amount</th>
+                    <th className={`${head} text-center`}>Cash / Credit</th>
                     <th className={`${head} text-center`}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {searchingOutlets ? (
-                    <tr><td colSpan={8} className="border-t border-slate-100 px-4 py-10 text-center text-[13px] text-slate-400">Searching outlets...</td></tr>
+                    <tr><td colSpan={9} className="border-t border-slate-100 px-4 py-10 text-center text-[13px] text-slate-400">Searching outlets...</td></tr>
                   ) : displayOutlets.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="border-t border-slate-100 px-4 py-10 text-center text-[13px] text-slate-400">
+                      <td colSpan={9} className="border-t border-slate-100 px-4 py-10 text-center text-[13px] text-slate-400">
                         {outletSearch.trim()
                           ? "No outlets match this search on this staff's routes."
                           : `No pending outlets for ${dayName}. Use Search Outlet above to find routes from other weekdays.`}
@@ -1658,6 +1682,14 @@ function AddSales() {
                             <td className={`${cell} ${rowBorder} text-center`}>
                               {isManualEntry && (
                                 <input type="number" min={0} step="0.01" aria-label="Invoice amount" className={`${fieldClass} h-9 text-right`} value={row.price || ""} onChange={(e) => handleManualSalesChange(outlet.id, index, "price", e.target.value)} />
+                              )}
+                            </td>
+                            <td className={`${cell} ${rowBorder} text-center`}>
+                              {isManualEntry && (
+                                <select aria-label="Cash or Credit" className={`${fieldClass} h-9`} value={row.billType || ""} onChange={(e) => handleManualSalesChange(outlet.id, index, "billType", e.target.value)}>
+                                  <option value="" disabled>Choose</option>
+                                  {BILL_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                                </select>
                               )}
                             </td>
                             <td className={`${cell} ${rowBorder} text-center`}>
@@ -1769,9 +1801,9 @@ function AddSales() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] table-fixed border-collapse">
+              <table className="w-full min-w-[900px] table-fixed border-collapse">
                 <colgroup>
-                  {["6%", "18%", "12%", "14%", "11%", "13%", "12%", "12%", "10%"].map((width, i) => (
+                  {["5%", "17%", "11%", "13%", "8%", "13%", "9%", "10%", "7%", "10%"].map((width, i) => (
                     // eslint-disable-next-line react/no-array-index-key
                     <col key={i} style={{ width }} />
                   ))}
@@ -1786,6 +1818,7 @@ function AddSales() {
                     <th className={`${head} text-center`}>Invoice</th>
                     <th className={`${head} text-center`}>Sticker</th>
                     <th className={`${head} text-right`}>Amount</th>
+                    <th className={`${head} text-center`}>Type</th>
                     <th className={`${head} text-center`}>Action</th>
                   </tr>
                 </thead>
@@ -1804,6 +1837,7 @@ function AddSales() {
                       <td className={`${cell} border-t border-slate-100 truncate text-center font-mono`}>{row.invoiceNumber}</td>
                       <td className={`${cell} border-t border-slate-100 text-center font-semibold`}>{row.stickerNumber}</td>
                       <td className={`${cell} border-t border-slate-100 whitespace-nowrap text-right font-semibold tabular-nums text-slate-900`}>{`₹${Number(row.amount).toFixed(2)}`}</td>
+                      <td className={`${cell} border-t border-slate-100 text-center`}>{billTypeLabel(row.billType)}</td>
                       <td className={`${cell} border-t border-slate-100 text-center`}>
                         {row.id ? (
                           <span className="inline-flex gap-0.5">
@@ -1842,6 +1876,7 @@ function AddSales() {
         initialPrice={invoiceDialog.initialPrice}
         initialLineItems={invoiceDialog.initialLineItems}
         initialRequisitionNumber={invoiceDialog.requisitionNumber}
+        initialBillType={invoiceDialog.initialBillType}
         prevBillNo={
           invoiceDialog.outlet ? getPrevBillNoForOutlet(invoiceDialog.outlet.id) : ""
         }
@@ -1862,6 +1897,18 @@ function AddSales() {
       >
         <p className="m-0 text-[13.5px] text-slate-600">
           Do you want to create a detailed sales bill for this outlet? Choose No to enter No. of Item, Invoice No., and Invoice Amount manually.
+        </p>
+      </Modal>
+
+      {/* Approved before Cash / Credit was added */}
+      <Modal
+        open={Boolean(billTypeRequest)} onClose={() => setBillTypeRequest(null)} title="Cash or Credit?"
+        actions={BILL_TYPE_OPTIONS.map((option) => (
+          <button key={option.value} type="button" className={btn.primary} onClick={() => createFromApprovedRequest(billTypeRequest, option.value)}>{option.label}</button>
+        ))}
+      >
+        <p className="m-0 text-[13.5px] text-slate-600">
+          Invoice {(billTypeRequest?.sales_summary?.invoiceNumbers || []).join(", ") || "—"} for {billTypeRequest?.outlet_name}: choose whether it is a cash or credit bill.
         </p>
       </Modal>
 
@@ -1897,6 +1944,12 @@ function AddSales() {
           </Field>
           <Field label="Invoice amount" width="w-full">
             <input type="number" min={0} step="0.01" className={fieldClass} value={manualEditDialog.price} onChange={(e) => setManualEditDialog((prev) => ({ ...prev, price: e.target.value }))} />
+          </Field>
+          <Field label="Cash / Credit" width="w-full">
+            <select className={fieldClass} value={manualEditDialog.billType || ""} onChange={(e) => setManualEditDialog((prev) => ({ ...prev, billType: e.target.value }))}>
+              <option value="" disabled>Choose</option>
+              {BILL_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
           </Field>
         </div>
       </Modal>
@@ -2157,7 +2210,7 @@ function AddSales() {
         onRefresh={loadPendingRequests}
         isAdmin={isAdmin}
         creatingRequestId={creatingRequestId}
-        onCreate={createFromApprovedRequest}
+        onCreate={(request) => createFromApprovedRequest(request)}
         onReview={(request, action) => setReview({ request, action })}
       />
 

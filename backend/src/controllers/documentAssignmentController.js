@@ -2,7 +2,8 @@ import db from '../config/db.js';
 import { readAssignmentInBackground } from './invoiceReportController.js';
 import { autoCreateSales, decideOwnApproval, isSilCompany, listOwnApprovals, staffForSalesman } from '../services/autoAddSales.js';
 import PurchaseRequisitionModel from '../models/purchaseRequisitionModel.js';
-import { invoiceDetailsFromPdf, salesUploadDetailsFromPdf } from '../utils/pdfInvoiceNumbers.js';
+import { parseBillType } from '../utils/billType.js';
+import { invoiceDetailsFromPdf, normalizeInvoiceNo, salesUploadDetailsFromPdf } from '../utils/pdfInvoiceNumbers.js';
 import { todayDate } from '../models/otherDaySaleRequestModel.js';
 import { uploadBufferToCloudinary, isCloudinaryConfigured, cloudinaryFileLinks, createAssignmentUploadSignature, verifyAssignmentUpload } from '../utils/cloudinary.js';
 
@@ -21,6 +22,14 @@ export async function signAssignmentUpload(req, res) {
     console.error('Sign assignment upload failed:', error);
     return res.status(503).json({ error: 'Direct document upload is unavailable.' });
   }
+}
+
+// Upload Invoice: { invoiceNo: 'cash' | 'credit' } sent as JSON text, keyed by normalized number.
+function chosenBillTypes(value) {
+  let parsed = value;
+  try { if (typeof value === 'string') parsed = JSON.parse(value); } catch { parsed = null; }
+  if (!parsed || typeof parsed !== 'object') return {};
+  return Object.fromEntries(Object.entries(parsed).map(([number, type]) => [normalizeInvoiceNo(number), parseBillType(type)]));
 }
 
 export function createInvoiceUpload(req, res) {
@@ -68,6 +77,7 @@ export async function create(req, res, forcedType) {
     const sil = type === 'add_sales' && isSilCompany(company?.name);
     const requisitionNumber = String(req.body?.requisitionNumber || '').trim().toUpperCase();
     let requisition = null;
+    let billTypes = null;
     if (sil) {
       if (Number(company.creates_sale_bill) === 0) return res.status(400).json({ error: 'Sale bills are turned off for SIL.' });
       if (!requisitionNumber || requisitionNumber.length > 50) return res.status(400).json({ error: 'Enter the SIL requisition number.' });
@@ -86,6 +96,9 @@ export async function create(req, res, forcedType) {
       if (['draft', 'cancelled'].includes(requisition.status)) {
         return res.status(409).json({ error: `This requisition is ${requisition.status}. Submit it for approval before billing.` });
       }
+      const billType = parseBillType(req.body?.billType);
+      if (!billType) return res.status(400).json({ error: `Choose Cash or Credit for requisition ${requisition.requisition_number}.` });
+      billTypes = { [normalizeInvoiceNo(requisition.requisition_number)]: billType };
     }
     let documentUrl = null;
     let documentName = null;
@@ -120,17 +133,28 @@ export async function create(req, res, forcedType) {
       return res.status(400).json({ error: 'Upload an invoice PDF for Auto Add Sales.' });
     }
     if (autoDone && !sil && /\.pdf$/i.test(String(documentName || ''))) {
-      const past = (await readDetails(req.file ? req.file.buffer : documentUrl)).filter((detail) => outOfRange(detail, allowPast));
+      const details = await readDetails(req.file ? req.file.buffer : documentUrl);
+      const past = details.filter((detail) => outOfRange(detail, allowPast));
       if (past.length) return res.status(400).json({ error: pastDayMessage(past) });
+      const chosen = chosenBillTypes(req.body?.billTypes);
+      const missing = details.filter((detail) => !chosen[normalizeInvoiceNo(detail.invoiceNo)]).map((detail) => detail.invoiceNo);
+      if (missing.length) {
+        return res.status(400).json({ error: `Choose Cash or Credit for invoice ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}.` });
+      }
+      billTypes = Object.fromEntries(details.map((detail) => {
+        const key = normalizeInvoiceNo(detail.invoiceNo);
+        return [key, chosen[key]];
+      }));
     }
-    const [result] = await db.query(`INSERT INTO document_assignments (work_date, assignment_type, company_id, marketing_staff_id, area, document_url, document_name, assignee_type, assignee_id, status, completed_at, created_by, remarks, sil_requisition_number, invoice_numbers, invoice_details, allow_past_sale_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${autoDone ? 'NOW()' : 'NULL'}, ?, ?, ?, ?, ?, ?)`, [
+    const [result] = await db.query(`INSERT INTO document_assignments (work_date, assignment_type, company_id, marketing_staff_id, area, document_url, document_name, assignee_type, assignee_id, status, completed_at, created_by, remarks, sil_requisition_number, invoice_numbers, invoice_details, allow_past_sale_date, bill_types)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${autoDone ? 'NOW()' : 'NULL'}, ?, ?, ?, ?, ?, ?, ?)`, [
       workDate, type, Number(companyId), Number(marketingStaffId), requisition?.location_name || area, documentUrl, documentName, kind, assigneeId,
       autoDone ? 'done' : 'assigned', req.user?.id || null, remarks || null,
       requisition?.requisition_number || null,
       requisition ? JSON.stringify([requisition.requisition_number]) : null,
       requisition ? JSON.stringify([{ invoiceNo: requisition.requisition_number, requisitionNumber: requisition.requisition_number, date: workDate }]) : null,
       allowPast ? 1 : 0,
+      billTypes ? JSON.stringify(billTypes) : null,
     ]);
     if (sil) void autoCreateSales(result.insertId).catch((error) => console.error('SIL automatic billing failed:', error));
     else if (autoDone) readAssignmentInBackground(result.insertId);
@@ -278,7 +302,8 @@ export async function readInvoiceForAssign(req, res) {
     const { invoices: details, requisitions } = await salesUploadDetailsFromPdf(await readPdfBuffer(documentUrl));
     if (requisitions.length) {
       const [matches] = await db.query(
-        `SELECT pr.requisition_number, pr.status, pr.company_id, c.name AS company_name,
+        `SELECT pr.requisition_number, pr.status, pr.bill_type, pr.company_id, c.name AS company_name,
+                pr.total_amount, pr.item_count, sc.outlet_name, sc.outlet_erp_id,
                 pr.staff_id, s.name AS staff_name, sc.location_name,
                 DATE_FORMAT(pr.created_at, '%Y-%m-%d') AS requisition_date, queued.id AS queue_id
          FROM purchase_requisitions pr
@@ -312,6 +337,10 @@ export async function readInvoiceForAssign(req, res) {
             marketingStaffId: requisition.staff_id,
             marketingStaffName: requisition.staff_name,
             area: requisition.location_name,
+            billType: requisition.bill_type || '',
+            outletName: requisition.outlet_name,
+            outletErpId: requisition.outlet_erp_id,
+            itemCount: requisition.item_count,
           });
         }
       }
@@ -335,6 +364,14 @@ export async function readInvoiceForAssign(req, res) {
     }
     return res.json({
       invoiceCount: details.length,
+      invoices: details.map((detail) => ({
+        invoiceNo: detail.invoiceNo,
+        outletName: detail.outletName || null,
+        outletErpId: detail.outletErpId || null,
+        date: detail.date || null,
+        itemCount: detail.itemCount ?? null,
+        amount: detail.amount ?? null,
+      })),
       invoiceDate,
       salesman,
       marketingStaffId: staff?.id || null,

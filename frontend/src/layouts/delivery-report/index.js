@@ -6,6 +6,7 @@ import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
 import { notifySalesUpdated, useSalesPolling } from "utils/salesSync";
 import { boxCount, packetCount, buildDeliveryLog, deliveryLogColors } from "utils/deliveryLog";
+import { billTypeLabel } from "utils/billType";
 import PackBadges from "./PackBadges";
 import { printDeliveryAssignmentsPdf } from "utils/printDeliveryAssignmentsPdf";
 import BillDetailsDialog from "./BillDetailsDialog";
@@ -379,7 +380,7 @@ export default function DeliveryReport() {
                     indeterminate={groupSelectedCount > 0 && groupSelectedCount < groupBills.length} onChange={() => toggle(groupBills)} label="Select all bills in this group"
                   />
                 </th>
-                {["Invoice number", "Outlet name", "Area"].map((h) => <th key={h} className={head}>{h}</th>)}
+                {["Invoice number", "Outlet name", "Area", "Bill type"].map((h) => <th key={h} className={head}>{h}</th>)}
                 <th className={`${head} text-center`}>Boxes</th>
                 <th className={`${head} text-center`}>Packets</th>
                 <th className={`${head} text-right`}>Price</th>
@@ -392,12 +393,13 @@ export default function DeliveryReport() {
                   <td className={`${cell} font-mono`}>{row.invoice_number || "N/A"}</td>
                   <td className={`${cell} font-medium text-slate-800`}>{row.outlet_name || "Outlet not assigned"}</td>
                   <td className={cell}>{reportAreaName(row.location_name)}</td>
+                  <td className={`${cell} whitespace-nowrap font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                   <td className={`${cell} text-center tabular-nums`}>{row.box_count ?? "—"}</td>
                   <td className={`${cell} text-center tabular-nums`}>{row.packet_count ?? "—"}</td>
                   <td className={`${cell} whitespace-nowrap text-right font-semibold tabular-nums`}>Rs. {Number(row.price || 0).toFixed(2)}</td>
                 </tr>
               ))}
-              {!groupBills.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-[13px] text-slate-400">No pending bills remain in this group.</td></tr>}
+              {!groupBills.length && <tr><td colSpan={8} className="px-4 py-8 text-center text-[13px] text-slate-400">No pending bills remain in this group.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -544,7 +546,7 @@ export default function DeliveryReport() {
                             <div key={row.id} className="flex items-center gap-2 py-1 pl-6">
                               <input type="checkbox" className="size-4 accent-blue-600" disabled={saving} checked={!removeIds.includes(String(row.id))} onChange={() => toggleDraftArea([String(row.id)])} aria-label={"Assign bill " + (row.invoice_number || row.id)} />
                               <span className="min-w-0 grow text-[11.5px] leading-tight">
-                                <span className="block font-mono text-slate-700">Bill: {row.invoice_number || row.id}</span>
+                                <span className="block font-mono text-slate-700">Bill: {row.invoice_number || row.id}{row.bill_type ? <b className="ml-1.5 font-sans">· {billTypeLabel(row.bill_type)}</b> : null}</span>
                                 <span className="block truncate text-slate-500">{row.outlet_name || "Outlet not assigned"}</span>
                               </span>
                               <span className="whitespace-nowrap text-[11px] text-slate-500">{row.box_count ?? 0} box · {row.packet_count ?? 0} pkt</span>

@@ -1,5 +1,6 @@
 // Printable Tax Invoice for a bill (same layout as the DMS / Add Sales invoice, A5 sheets).
 // Opens in a new window and starts the print dialog; choose "Save as PDF" there for a PDF.
+import { billTypeLabel } from "./billType.js";
 import { isCnfInvoice, printInvoice as printCnfInvoice } from "../../../dms/src/utils/dmsInvoice.js";
 
 const esc = (v) =>
@@ -102,6 +103,7 @@ export function printInvoice({ sale, items = [], payments = [] }) {
           <div class="panel-col">
             <div class="line"><span class="label">Invoice No:-</span> <span class="value">${esc(sale.invoice_number)}</span></div>
             <div class="line"><span class="label">Date:-</span> <span class="value">${day(sale.sale_date)}</span></div>
+            <div class="line"><span class="label">Bill Type:-</span> <span class="value">${billTypeLabel(sale.bill_type, "--")}</span></div>
             <div class="line"><span class="label">Company:-</span> <span class="value">${esc(sale.company_name || "--")}</span></div>
           </div>
         </div>

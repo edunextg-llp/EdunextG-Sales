@@ -323,6 +323,7 @@ function Delivered() {
     stickerNumber: row.sticker_number,
     itemCount: row.item_count ?? row.packed_item_count ?? "",
     amount: row.price,
+    billType: row.bill_type,
     lineItems: [],
     outletId: row.outlet_id,
     shopName: row.outlet_name,

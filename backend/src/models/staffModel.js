@@ -956,6 +956,7 @@ class StaffModel {
                              packed_item_count = ?,
                              price = ?,
                              payment_mode = ?,
+                             bill_type = COALESCE(?, bill_type),
                              delivery_boy_id = ?,
                              vehicle_no = ?,
                              balance_amount = IF(paid_amount = 0, ? + bounce_charges, balance_amount)
@@ -965,6 +966,7 @@ class StaffModel {
                             item.itemCount,
                             item.price,
                             item.paymentMode,
+                            item.billType || null,
                             item.deliveryBoyId,
                             item.vehicleNo,
                             item.price,
@@ -976,8 +978,8 @@ class StaffModel {
                     const [insertResult] = await connection.execute(
                         `INSERT INTO staff_sales
                          (staff_id, outlet_id, sale_date, item_count, packed_item_count, invoice_number, price, sticker_number, payment_mode, delivery_boy_id, vehicle_no, paid_amount, balance_amount,
-                          created_by_type, created_by_id)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+                          bill_type, created_by_type, created_by_id)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
                         [
                             staffId,
                             item.outletId,
@@ -991,6 +993,7 @@ class StaffModel {
                             item.deliveryBoyId,
                             item.vehicleNo,
                             item.price,
+                            item.billType || null,
                             ...actorParams(),
                         ]
                     );
@@ -1053,6 +1056,7 @@ class StaffModel {
                     itemCount: item.itemCount,
                     amount: item.price,
                     paymentMode: item.paymentMode,
+                    billType: item.billType || null,
                     deliveryBoyName: deliveryBoyRows[0]?.name || '',
                     vehicleNo: item.vehicleNo || '',
                 });
@@ -1137,7 +1141,7 @@ class StaffModel {
                             )
                         ELSE ss.balance_amount
                     END AS balance_amount,
-                    ss.payment_mode,
+                    ss.payment_mode, ss.bill_type,
                     COALESCE(sp.payment_count, 0) AS payment_count,
                     COALESCE(sp.credit_count, 0) AS credit_count,
                     sc.outlet_name, sc.outlet_erp_id, sc.location_name, sc.google_location, s.name as staff_name,
@@ -1258,7 +1262,7 @@ class StaffModel {
         const [rows] = await db.execute(
             `SELECT ss.id,
                     ss.staff_id, ss.outlet_id, ss.sale_date, ss.item_count, ss.packed_item_count, ss.box_count, ss.packet_count, ss.price, ss.invoice_number, 
-                    ss.sticker_number, ss.payment_mode, ss.paid_amount, ss.balance_amount, 
+                    ss.sticker_number, ss.payment_mode, ss.bill_type, ss.paid_amount, ss.balance_amount, 
                     ss.reference_no, ss.reference_date, ss.credit_days, ss.vehicle_no,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     ss.packaging_status,
@@ -1284,7 +1288,7 @@ class StaffModel {
         const [rows] = await db.execute(
                 `SELECT ss.id,
                     ss.staff_id, ss.outlet_id, ss.sale_date, ss.item_count, ss.packed_item_count, ss.box_count, ss.packet_count, ss.price, ss.invoice_number,
-                    ss.sticker_number, ss.paid_amount, ss.balance_amount, ss.packaging_status, ss.delivery_staff_id, ss.delivery_boy_id,
+                    ss.sticker_number, ss.bill_type, ss.paid_amount, ss.balance_amount, ss.packaging_status, ss.delivery_staff_id, ss.delivery_boy_id,
                     ss.packed_by_id,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     DATE_FORMAT(ssh.status_updated_at, '%Y-%m-%d %H:%i:%s') AS status_updated_at,
@@ -1383,7 +1387,7 @@ class StaffModel {
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     DATE_FORMAT(ssh.status_updated_at, '%Y-%m-%d %H:%i:%s') AS status_updated_at,
                     DATE_FORMAT(ssh.packing_date, '%Y-%m-%d') AS packing_date,
-                    ss.paid_amount, ss.balance_amount, ss.payment_mode,
+                    ss.paid_amount, ss.balance_amount, ss.payment_mode, ss.bill_type,
                     ss.reference_no, ss.reference_date, ss.credit_days,
                     COALESCE(sp.payment_count, 0) AS payment_count,
                     sc.outlet_name, sc.outlet_erp_id, sc.location_name, sc.google_location, sc.contact_number,
@@ -1573,7 +1577,7 @@ class StaffModel {
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     DATE_FORMAT(ssh.status_updated_at, '%Y-%m-%d %H:%i:%s') AS status_updated_at,
                     DATE_FORMAT(ssh.packing_date, '%Y-%m-%d') AS packing_date,
-                    ss.paid_amount, ss.balance_amount, ss.payment_mode,
+                    ss.paid_amount, ss.balance_amount, ss.payment_mode, ss.bill_type,
                     ss.reference_no, ss.reference_date, ss.credit_days,
                     COALESCE(sp.payment_count, 0) AS payment_count,
                     sc.outlet_name, sc.outlet_erp_id, sc.location_name, sc.google_location, sc.contact_number,
@@ -1712,14 +1716,14 @@ class StaffModel {
         return rows;
     }
 
-    static async updateSale(saleId, invoiceNumber, price, itemCount) {
+    static async updateSale(saleId, invoiceNumber, price, itemCount, billType = null) {
         await db.execute(
             `UPDATE staff_sales
-             SET invoice_number = ?, price = ?, item_count = ?,
+             SET invoice_number = ?, price = ?, item_count = ?, bill_type = COALESCE(?, bill_type),
                  packed_item_count = IF(packed_item_count IS NULL OR packed_item_count > ?, ?, packed_item_count),
                  balance_amount = IF(paid_amount = 0, ? + bounce_charges, balance_amount)
              WHERE id = ?`,
-            [invoiceNumber, price, itemCount, itemCount, itemCount, price, saleId]
+            [invoiceNumber, price, itemCount, billType, itemCount, itemCount, price, saleId]
         );
         return StaffModel.getSaleById(saleId);
     }
@@ -1802,11 +1806,11 @@ class StaffModel {
             const [result] = await connection.execute(
                 `INSERT INTO staff_sales
                  (staff_id, outlet_id, sale_date, item_count, packed_item_count, invoice_number, price, sticker_number,
-                  payment_mode, paid_amount, balance_amount, packaging_status, cancellation_reason, created_by_type, created_by_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'cash', 0, ?, 'cancelled', ?, ?, ?)`,
+                  payment_mode, paid_amount, balance_amount, packaging_status, cancellation_reason, bill_type, created_by_type, created_by_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'cash', 0, ?, 'cancelled', ?, ?, ?, ?)`,
                 [
                     staffId, sale.outletId, date, sale.itemCount, sale.itemCount, sale.invoiceNumber, sale.price,
-                    stickerNumber, sale.price, OVERDUE_CANCEL_REASON, ...actorParams(),
+                    stickerNumber, sale.price, OVERDUE_CANCEL_REASON, sale.billType || null, ...actorParams(),
                 ]
             );
             const saleId = result.insertId;

@@ -1,3 +1,4 @@
+import { billTypeLabel } from "./billType";
 // Order copy (A4, black and white) for a distributor order: order details, the distributor, and the ordered items
 // with their free goods (Orders > My orders > Order copy).
 // Same layout as the Bawarchee app's order copy (Bawarchee-App/src/distributor/order-copy.ts).
@@ -123,6 +124,7 @@ export function orderCopyHtml(order, profile) {
         ${kv("Order No.", orderNo)}
         ${kv("Order date", day(order.created_at))}
         ${kv("Price", priceTypeLabel(order.price_type) && `${priceTypeLabel(order.price_type)} price`)}
+        ${kv("Cash / Credit", billTypeLabel(order.bill_type, ""))}
         ${kv("Requisition No.", order.requisition_number)}
         ${kv("Bill No.", order.invoice_number)}
         ${kv("Company", profile?.companyName)}

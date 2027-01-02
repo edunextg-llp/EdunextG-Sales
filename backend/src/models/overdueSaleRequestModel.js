@@ -1,5 +1,6 @@
 import db from '../config/db.js';
 import StaffModel from './staffModel.js';
+import { parseBillType } from '../utils/billType.js';
 
 export const OVERDUE_DAYS_LIMIT = 3;
 // Staff with the "7 days overdue" permission may bill an outlet whose oldest overdue credit
@@ -25,6 +26,7 @@ export function cleanSaleForRequest(sale = {}) {
         requisitionNumber: String(sale.requisitionNumber || '').trim(),
         itemCount: Number(sale.itemCount) || 0,
         price: Number(sale.price) || 0,
+        billType: parseBillType(sale.billType),
         lineItems: Array.isArray(sale.lineItems)
             ? sale.lineItems.map((line) => ({
                 productErpId: String(line.productErpId || line.product_erp_id || '').trim(),

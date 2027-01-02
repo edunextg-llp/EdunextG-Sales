@@ -64,6 +64,8 @@ export async function ensureSchema() {
         await tryQuery(connection, `ALTER TABLE staff_sales ADD COLUMN credit_photo_at DATETIME NULL`, 'credit photo uploaded at');
 
         await tryQuery(connection, `ALTER TABLE staff_sales ADD COLUMN delivery_staff_id INT NULL`, 'Company staff delivery assignee');
+        // Cash or Credit, chosen when the bill is made (utils/billType.js).
+        await tryQuery(connection, `ALTER TABLE staff_sales ADD COLUMN bill_type VARCHAR(10) NULL`, 'bill_type on staff_sales');
         // Who entered the sale (Add Sales page or invoicing an approved requisition).
         await tryQuery(connection, `ALTER TABLE staff_sales ADD COLUMN created_by_type VARCHAR(20) NULL`, 'sale created by (type)');
         await tryQuery(connection, `ALTER TABLE staff_sales ADD COLUMN created_by_id INT NULL`, 'sale created by (id)');
@@ -126,6 +128,8 @@ export async function ensureSchema() {
         // and what happened when its Add Sales entry was created (created / why not).
         await tryQuery(connection, `ALTER TABLE document_assignments ADD COLUMN invoice_details JSON NULL`, 'invoice_details on document assignments');
         await tryQuery(connection, `ALTER TABLE document_assignments ADD COLUMN auto_sales JSON NULL`, 'auto_sales on document assignments');
+        // Cash / Credit chosen for each invoice on Upload Invoice: { IN5784885: 'cash' }.
+        await tryQuery(connection, `ALTER TABLE document_assignments ADD COLUMN bill_types JSON NULL`, 'bill_types on document assignments');
         try {
             await connection.query('ALTER TABLE document_assignments ADD COLUMN allow_past_sale_date TINYINT(1) NOT NULL DEFAULT 0');
         } catch (error) {
@@ -1371,6 +1375,7 @@ export async function ensureSchema() {
         await tryQuery(connection, `ALTER TABLE purchase_requisitions MODIFY seller_id INT NULL`, 'nullable seller_id on purchase requisitions');
         await tryQuery(connection, `ALTER TABLE purchase_requisitions ADD COLUMN reviewed_at DATETIME NULL`, 'reviewed_at on purchase requisitions');
         await tryQuery(connection, `ALTER TABLE purchase_requisitions ADD COLUMN review_note VARCHAR(500) NULL`, 'review_note on purchase requisitions');
+        await tryQuery(connection, `ALTER TABLE purchase_requisitions ADD COLUMN bill_type VARCHAR(10) NULL`, 'bill_type on purchase requisitions');
         await tryQuery(connection, `ALTER TABLE purchase_requisitions ADD COLUMN invoiced_sale_id INT NULL`, 'invoiced_sale_id on purchase requisitions');
         await tryQuery(connection, `ALTER TABLE purchase_requisitions ADD COLUMN invoiced_at DATETIME NULL`, 'invoiced_at on purchase requisitions');
         // Billed from Sales & Purchase > Create Sales (a dms_sales bill) instead of Add Sales.
@@ -1598,6 +1603,7 @@ export async function ensureSchema() {
                 FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
             );
         `);
+        await tryQuery(connection, `ALTER TABLE dms_sales ADD COLUMN bill_type VARCHAR(10) NULL`, 'bill_type on dms_sales');
         try {
             await connection.query('ALTER TABLE dms_sales ADD COLUMN edit_revision INT NOT NULL DEFAULT 0');
         } catch (error) {
@@ -1940,6 +1946,7 @@ export async function ensureSchema() {
         `);
         // Who placed the order when it wasn't the distributor (sales person's name).
         await tryQuery(connection, `ALTER TABLE distributor_orders ADD COLUMN sales_person_id INT NULL`, 'sales_person_id on distributor_orders');
+        await tryQuery(connection, `ALTER TABLE distributor_orders ADD COLUMN bill_type VARCHAR(10) NULL`, 'bill_type on distributor_orders');
         await tryQuery(connection, `ALTER TABLE distributor_orders ADD COLUMN created_by_name VARCHAR(255) NULL`, 'created_by_name on distributor_orders');
 
         // A distributor login is made under one company, as a Distributor or a CNF.

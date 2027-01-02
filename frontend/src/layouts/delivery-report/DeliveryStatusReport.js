@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import ejs from 'ejs/ejs.min.js';
 import PropTypes from 'prop-types';
 import { invoiceValue } from 'utils/assignmentReport';
+import { billTypeLabel } from 'utils/billType';
 import { reportAreaName } from 'utils/areaName';
 import { COMPANY_TYPES } from 'utils/companyTypes';
 import { Badge, Field, Icon, Notice, btn, fieldClass } from 'components/tw';
@@ -48,7 +49,7 @@ export function timeline(row) {
   };
 }
 
-const COLUMNS = ['Sr.', 'Invoice No.', 'Outlet Name', 'Area', 'Staff Name', 'Delivery Boy / Staff', 'Amount', 'Sales Date', 'Delivered / Cancelled', 'Total Days', 'Status'];
+const COLUMNS = ['Sr.', 'Invoice No.', 'Outlet Name', 'Area', 'Staff Name', 'Delivery Boy / Staff', 'Bill Type', 'Amount', 'Sales Date', 'Delivered / Cancelled', 'Total Days', 'Status'];
 
 function reportHtml(list, { title, period, statusLabel }) {
   const rows = list.map((row, index) => ({
@@ -58,6 +59,7 @@ function reportHtml(list, { title, period, statusLabel }) {
     area: reportAreaName(row.location_name),
     staff: row.staff_name || '—',
     deliveryBoy: row.delivery_boy_name || '—',
+    billType: billTypeLabel(row.bill_type),
     amount: money(invoiceValue(row)),
     status: STATUS_LABEL[statusKey(row)] || row.packaging_status || '—',
     statusClass: statusKey(row),
@@ -78,7 +80,7 @@ function reportHtml(list, { title, period, statusLabel }) {
       table { width: 100%; border-collapse: collapse; table-layout: fixed; }
       th, td { border: 1px solid #94a3b8; padding: 4px 4px; text-align: left; overflow-wrap: anywhere; vertical-align: top; }
       th { background: #dbeafe; }
-      .sr { width: 3%; } .inv { width: 9%; } .amt { width: 7%; text-align: right; } .d { width: 9%; } .tot { width: 7%; text-align: center; font-weight: bold; } .st { width: 6%; }
+      .sr { width: 3%; } .bt { width: 5%; } .inv { width: 9%; } .amt { width: 7%; text-align: right; } .d { width: 9%; } .tot { width: 7%; text-align: center; font-weight: bold; } .st { width: 6%; }
       .delivered { color: #166534; font-weight: bold; } .cancelled { color: #b91c1c; font-weight: bold; }
       thead { display: table-header-group; }
       tr { break-inside: avoid; }
@@ -90,15 +92,15 @@ function reportHtml(list, { title, period, statusLabel }) {
       <p class="hint">Choose Save as PDF in the print dialog to download this report.</p>
       <h1>Delivery Report — <%= title %></h1>
       <p><%= period %> · <%= statusLabel %> · <%= rows.length %> bills · Delivered: <%= deliveredCount %> (<%= deliveredTotal %>) · Cancelled: <%= cancelledCount %> (<%= cancelledTotal %>)<% if (pendingCount) { %> · Not completed: <%= pendingCount %> (<%= pendingTotal %>)<% } %></p>
-      <table><thead><tr><th class="sr">Sr.</th><th class="inv">Invoice No.</th><th>Outlet Name</th><th>Area</th><th>Staff Name</th><th>Delivery Boy / Staff</th><th class="amt">Amount</th><th class="d">Sales Date</th><th class="d">Delivered / Cancelled</th><th class="tot">Total Days</th><th class="st">Status</th></tr></thead>
+      <table><thead><tr><th class="sr">Sr.</th><th class="inv">Invoice No.</th><th>Outlet Name</th><th>Area</th><th>Staff Name</th><th>Delivery Boy / Staff</th><th class="bt">Bill Type</th><th class="amt">Amount</th><th class="d">Sales Date</th><th class="d">Delivered / Cancelled</th><th class="tot">Total Days</th><th class="st">Status</th></tr></thead>
       <tbody><% rows.forEach(function(row) { %>
-        <tr><td><%= row.sr %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td><%= row.area %></td><td><%= row.staff %></td><td><%= row.deliveryBoy %></td><td class="amt"><%= row.amount %></td>
+        <tr><td><%= row.sr %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td><%= row.area %></td><td><%= row.staff %></td><td><%= row.deliveryBoy %></td><td><%= row.billType %></td><td class="amt"><%= row.amount %></td>
           <td><%= row.saleDate %></td>
           <td class="<%= row.statusClass %>"><%= row.completed %></td>
           <td class="tot"><%= row.totalDays || '—' %></td>
           <td class="<%= row.statusClass %>"><%= row.status %></td></tr>
       <% }); %>
-        <tr class="total"><td colspan="6">Total (<%= rows.length %> bills)</td><td class="amt"><%= grandTotal %></td><td colspan="4"></td></tr>
+        <tr class="total"><td colspan="7">Total (<%= rows.length %> bills)</td><td class="amt"><%= grandTotal %></td><td colspan="4"></td></tr>
       </tbody></table>
     </body></html>`, {
     rows, title, period, statusLabel, fileName,
@@ -258,6 +260,7 @@ const TONE = { warning: "amber", success: "green", error: "red", default: "slate
                       <td className={td}>{reportAreaName(row.location_name)}</td>
                       <td className={td}>{row.staff_name || '—'}</td>
                       <td className={td}>{row.delivery_boy_name || '—'}</td>
+                      <td className={`${td} whitespace-nowrap font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                       <td className={`${td} whitespace-nowrap text-right font-semibold tabular-nums`}>{money(invoiceValue(row))}</td>
                       <td className={`${td} whitespace-nowrap`}>{step.saleDate}</td>
                       <td className={`${td} whitespace-nowrap`}>{step.completed}</td>

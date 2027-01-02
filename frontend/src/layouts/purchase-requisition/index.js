@@ -19,6 +19,7 @@ import {
 } from "utils/printPurchaseRequisitionPdf";
 import { useAuth } from "context/AuthContext";
 import { COMPANY_TYPES } from "utils/companyTypes";
+import { BILL_TYPE_OPTIONS, billTypeLabel } from "utils/billType";
 import ApprovalQueue from "./ApprovalQueue";
 import RequisitionQueue from "./RequisitionQueue";
 import TargetProgress from "./TargetProgress";
@@ -111,6 +112,7 @@ function PurchaseRequisition() {
   const [priceType, setPriceType] = useState("retail");
   const [ownPrice, setOwnPrice] = useState("");
   const [items, setItems] = useState([]);
+  const [billType, setBillType] = useState("");
   const [result, setResult] = useState("");
   const [savedRequisitions, setSavedRequisitions] = useState([]);
   const [historyCompanyId, setHistoryCompanyId] = useState("");
@@ -446,6 +448,7 @@ function PurchaseRequisition() {
     if (!sellerType || !companyId || !staffId || !outletId || !items.length) {
       return alert("Choose seller type, company, staff, outlet, and items.");
     }
+    if (!billType) return alert("Choose Cash or Credit for this requisition.");
 
     setSaving(true);
     try {
@@ -458,6 +461,7 @@ function PurchaseRequisition() {
           staffId,
           outletId,
           outletDay: day,
+          billType,
           items: items.map((item) => ({
             productErpId: item.productErpId,
             quantity: item.quantity,
@@ -486,6 +490,7 @@ function PurchaseRequisition() {
         ? `${requisition.requisition_number} (added to your Queue — Final Submit it there)`
         : requisition.requisition_number);
       setItems([]);
+      setBillType("");
       setSelectedItem(null);
       setQuantity("");
       await fetchHistory(isStaff ? staffId : historyStaffId, historyCompanyId, historyDateFilter);
@@ -818,6 +823,15 @@ function PurchaseRequisition() {
                 {items.length} product{items.length === 1 ? "" : "s"} · {items.reduce((sum, item) => sum + item.quantity, 0)} pcs ·{" "}
                 ₹{items.reduce((sum, item) => sum + item.quantity * item.rate, 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
               </MDTypography>
+              <MDBox display="flex" alignItems="center" gap={1} ml="auto">
+                <MDTypography variant="caption" fontWeight="bold">Cash / Credit *</MDTypography>
+                <FormControl sx={{ minWidth: 150 }}>
+                  <Select value={billType} displayEmpty inputProps={{ "aria-label": "Cash or Credit" }} onChange={(e) => setBillType(e.target.value)} sx={{ height: 44 }}>
+                    <MenuItem value="" disabled>Choose</MenuItem>
+                    {BILL_TYPE_OPTIONS.map((option) => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+                  </Select>
+                </FormControl>
+              </MDBox>
               <MDButton color="info" variant="gradient" onClick={save} disabled={saving}>
                 <Icon sx={{ mr: 0.5 }}>{saving ? "hourglass_top" : "playlist_add"}</Icon>
                 {saving ? "Saving..." : targets.some((target) => String(target.companyId) === String(companyId)) ? "Add to Queue" : "Create Requisition"}
@@ -889,7 +903,7 @@ function PurchaseRequisition() {
                           <TableRow>
                             {[
                               "Select", "Sr. No.", "Requisition No", ...(!isStaff ? ["Staff", "Company"] : []),
-                              "Outlet", "Items", "Total Qty", "Value", "Total Payable", "Status", "Invoice No.",
+                              "Outlet", "Items", "Total Qty", "Value", "Total Payable", "Cash / Credit", "Status", "Invoice No.",
                               ...(isStaff ? ["Delivery Status", "Status Date", "Cancellation Reason"] : []),
                               "View",
                               ...(isStaff ? ["Delete"] : []),
@@ -946,6 +960,7 @@ function PurchaseRequisition() {
                               <TableCell>{Number(row.total_quantity || 0).toFixed(2)}</TableCell>
                               <TableCell>{Number(row.total_amount || 0).toFixed(2)}</TableCell>
                               <TableCell>{getRequisitionTotalPayable(row).toFixed(2)}</TableCell>
+                              <TableCell>{billTypeLabel(row.bill_type)}</TableCell>
                               <TableCell>{row.status === "draft" ? "in queue (not submitted)" : row.status || "open"}</TableCell>
                               <TableCell>{row.invoiced_invoice_number || "—"}</TableCell>
                               {isStaff && (

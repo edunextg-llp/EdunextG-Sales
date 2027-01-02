@@ -1,3 +1,4 @@
+import { billTypeLabel } from "../utils/billType";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MdCheck, MdClose, MdContentCopy, MdExpandLess, MdExpandMore, MdRefresh, MdSearch } from "react-icons/md";
 import { apiFetch } from "../auth";
@@ -218,6 +219,7 @@ export default function DistributorOrders() {
                       <td>
                         <span className={`badge badge-sm ${STATUS_BADGE[o.status] || ""}`}>{o.status}</span>
                         <span className="badge badge-sm badge-outline ml-1">{o.price_type === "mrp" ? "MRP" : o.price_type === "retail" ? "Retail" : "Wholesale"}</span>
+                        {o.bill_type && <span className="badge badge-sm badge-outline ml-1">{billTypeLabel(o.bill_type)}</span>}
                         {o.status === "billed" && o.invoice_number ? <div className="text-xs text-base-content/55">Bill {o.invoice_number}</div> : null}
                         {o.status === "rejected" && o.reject_reason ? (
                           <div className="max-w-48 truncate text-xs text-error" title={o.reject_reason}>

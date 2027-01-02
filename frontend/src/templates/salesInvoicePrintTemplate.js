@@ -53,6 +53,7 @@ const salesInvoicePrintTemplate = String.raw`<!DOCTYPE html>
             <div class="panel-col">
               <div class="line"><span class="label">Invoice No:-</span> <span class="value"><%= invoice.invoiceNumber %></span></div>
               <div class="line"><span class="label">Date:-</span> <span class="value"><%= saleDate %></span></div>
+              <div class="line"><span class="label">Bill Type:-</span> <span class="value"><%= invoice.billType %></span></div>
               <div class="line"><span class="label">Sticker No:-</span> <span class="value"><%= invoice.stickerNumber %></span></div>
             </div>
           </div>

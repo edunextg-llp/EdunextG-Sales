@@ -1,3 +1,4 @@
+import { BILL_TYPE_OPTIONS } from "../../utils/billType";
 // Create Bill popup (Sales > Create Sales). Same form and rules as the main site's Add Sales >
 // "Yes, Create Bill" (frontend/src/layouts/add-sales/components/SalesInvoiceDialog.js), in the DMS look.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -115,9 +116,10 @@ function stockForPostedEdit(items, billLines) {
   }
   return [...products.values()];
 }
-const draftKeyFor = ({ billNo, requisitionNumber, remarks, flatDiscount, lineItems, pendingLine }) => JSON.stringify({
+const draftKeyFor = ({ billNo, requisitionNumber, billType = "", remarks, flatDiscount, lineItems, pendingLine }) => JSON.stringify({
   invoiceNumber: billNo.trim(),
   requisitionNumber: requisitionNumber.trim(),
+  billType,
   remarks,
   flatDiscount,
   lineItems: lineItems.filter((item) => !item.isFree),
@@ -144,6 +146,7 @@ export default function SalesInvoiceDialog({
   initialRequisitionNumber = "",
   initialDraft = null,
   initialRemarks = "",
+  initialBillType = "",
   submitting = false,
   onSubmit,
   onSaveDraft,
@@ -157,6 +160,7 @@ export default function SalesInvoiceDialog({
   const [flatDiscount, setFlatDiscount] = useState("");
   const [remarks, setRemarks] = useState("");
   const [requisitionNumber, setRequisitionNumber] = useState("");
+  const [billType, setBillType] = useState("");
   const [orderOffer, setOrderOffer] = useState(null);
   const [draftStatus, setDraftStatus] = useState("");
   const [closingDraft, setClosingDraft] = useState(false);
@@ -164,7 +168,7 @@ export default function SalesInvoiceDialog({
   const pendingDraftSave = useRef(null);
   const draftSaveNeedsRetry = useRef(false);
   const posting = useRef(false);
-  const draftKey = draftKeyFor({ billNo, requisitionNumber, remarks, flatDiscount, lineItems, pendingLine: draft });
+  const draftKey = draftKeyFor({ billNo, requisitionNumber, billType, remarks, flatDiscount, lineItems, pendingLine: draft });
   const latestDraftKey = useRef(draftKey);
   latestDraftKey.current = draftKey;
   const [stockItems, setStockItems] = useState([]);
@@ -264,17 +268,19 @@ export default function SalesInvoiceDialog({
     setFlatDiscount(initialDraft?.flatDiscount || "");
     setRemarks(initialDraft?.remarks || initialRemarks);
     setRequisitionNumber(initialDraft?.requisitionNumber || initialRequisitionNumber || "");
+    setBillType(initialDraft?.billType || initialBillType || "");
     setOrderOffer(null);
     savedDraftKey.current = draftKeyFor({
       billNo: invoiceNumber || "",
       requisitionNumber: initialDraft?.requisitionNumber || initialRequisitionNumber || "",
+      billType: initialDraft?.billType || "",
       remarks: initialDraft?.remarks || "",
       flatDiscount: initialDraft?.flatDiscount || "",
       lineItems: initialDraft?.lineItems || [],
       pendingLine,
     });
     setEditPopup({ open: false, index: null, draft: { ...emptyLineItem } });
-  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, initialDraft, initialRemarks, forceWholesale, retailOnly]);
+  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, initialDraft, initialRemarks, initialBillType, forceWholesale, retailOnly]);
 
   const persistDraft = useCallback((key, force = false) => {
     if (!onSaveDraft || editMode) return Promise.resolve(true);
@@ -845,6 +851,7 @@ export default function SalesInvoiceDialog({
       });
       if (!rows.length) throw new Error(`None of the items of ${order.requisition_number} are in stock.\n${short.join("\n")}`);
       setRequisitionNumber(order.requisition_number);
+      if (order.bill_type) setBillType(order.bill_type);
       setOrderOffer({ code: order.requisition_number.toUpperCase(), schemes: order.freeSchemes || [] });
       setDraft({ ...emptyLineItem });
       setEditingIdx(null);
@@ -886,6 +893,7 @@ export default function SalesInvoiceDialog({
         );
       }
       setRequisitionNumber(data.requisition.requisition_number || code);
+      if (data.requisition.bill_type) setBillType(data.requisition.bill_type);
       const liveStockItems = await fetchCurrentStock();
       if (!liveStockItems?.length) {
         throw new Error(`Current stock for ${companyName} could not be loaded. Please retry, or check that its stock has been uploaded.`);
@@ -959,6 +967,8 @@ export default function SalesInvoiceDialog({
       return false;
     }
     if (!billNo.trim()) { alert("Bill No. is required."); return false; }
+    // Bills saved before Cash / Credit was added can still be edited without it.
+    if (!editMode && !billType) { alert("Choose Cash or Credit."); return false; }
     if (lineItems.length === 0) { alert("Add at least one item."); return false; }
     if (totals.netPayable <= 0) { alert("Net payable must be > 0."); return false; }
     return true;
@@ -972,6 +982,7 @@ export default function SalesInvoiceDialog({
       requisitionNumber: requisitionNumber.trim(),
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
+      billType,
       remarks,
       lineItems,
       totals,
@@ -990,6 +1001,7 @@ export default function SalesInvoiceDialog({
       requisitionNumber: requisitionNumber.trim(),
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
+      billType,
       remarks,
       lineItems,
       totals,
@@ -1006,7 +1018,7 @@ export default function SalesInvoiceDialog({
       setDraftStatus("");
       setBillNo(nextBillNo);
       setLineItems([]); setDraft({ ...emptyLineItem }); setEditingIdx(null);
-      setFlatDiscount(""); setRemarks(""); setRequisitionNumber("");
+      setFlatDiscount(""); setRemarks(""); setRequisitionNumber(""); setBillType("");
     }
     posting.current = false;
     if (!ok) void persistDraft(latestDraftKey.current);
@@ -1061,7 +1073,7 @@ export default function SalesInvoiceDialog({
         </div>
 
         {/* ── Bill details ── */}
-        <div className="grid grid-cols-1 gap-2 bg-primary px-4 pb-2.5 pt-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-2 bg-primary px-4 pb-2.5 pt-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1fr)]">
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-bold uppercase tracking-wide text-[#dbeafe]">
               Bill No. <span className="text-[#ffb4b4]">*</span>
@@ -1090,6 +1102,15 @@ export default function SalesInvoiceDialog({
               </button>
             </span>
           </label>}
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-[#dbeafe]">
+              Cash / Credit <span className="text-[#ffb4b4]">*</span>
+            </span>
+            <select className="select select-xs h-7 w-full text-base-content" value={billType} onChange={(e) => setBillType(e.target.value)}>
+              <option value="" disabled>Choose</option>
+              {BILL_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-bold uppercase tracking-wide text-[#dbeafe]">Date</span>
             {postedEdit ? (

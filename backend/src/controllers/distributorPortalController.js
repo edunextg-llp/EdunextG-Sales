@@ -57,7 +57,7 @@ const profileOf = (row) => ({
 // login (active distributor, bcrypt password) and the same token shape, so every route below
 // accepts it. Five wrong passwords lock that login ID (from that address) for 15 minutes,
 // like the staff app login.
-const MOBILE_TOKEN_EXPIRES_IN = process.env.DISTRIBUTOR_MOBILE_TOKEN_EXPIRES_IN || '30d';
+export const MOBILE_TOKEN_EXPIRES_IN = process.env.DISTRIBUTOR_MOBILE_TOKEN_EXPIRES_IN || '30d';
 const MAX_FAILED_LOGINS = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
 // Shared by all cluster workers; entries drop themselves after LOGIN_LOCK_MS.
@@ -80,30 +80,39 @@ const recordFailedLogin = async (key) => {
     await failedLogins.set(key, entry, LOGIN_LOCK_MS);
 };
 
+// Checks the app's { loginId, password } with the lockout and returns the active account.
+// findAccount(loginId) -> row with password_hash and is_active. Also used by the sales person
+// app login (salesPortalController.mobileLogin).
+export const checkMobileLogin = async (req, findAccount) => {
+    const loginId = String(req.body?.loginId || '').trim().toUpperCase();
+    const password = String(req.body?.password || '');
+    if (!loginId || !password) throw httpError(400, 'Login ID and password are required.');
+    if (!/^[A-Z0-9]{3,30}$/.test(loginId)) throw httpError(401, 'Invalid login ID or password.');
+
+    const key = loginKey(req, loginId);
+    const minutes = await lockedMinutes(key);
+    if (minutes > 0) throw httpError(429, `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
+
+    const row = await findAccount(loginId);
+    const valid = row && row.password_hash && await bcrypt.compare(password, row.password_hash);
+    if (!valid) {
+        await recordFailedLogin(key);
+        throw httpError(401, 'Invalid login ID or password.');
+    }
+    await failedLogins.delete(key);
+    if (!Number(row.is_active)) throw httpError(403, 'This account is inactive. Please contact the company.');
+    return row;
+};
+
 export const mobileLogin = async (req, res) => {
     try {
-        const loginId = String(req.body?.loginId || '').trim().toUpperCase();
-        const password = String(req.body?.password || '');
-        if (!loginId || !password) throw httpError(400, 'Login ID and password are required.');
-        if (!/^[A-Z0-9]{3,30}$/.test(loginId)) throw httpError(401, 'Invalid login ID or password.');
-
-        const key = loginKey(req, loginId);
-        const minutes = await lockedMinutes(key);
-        if (minutes > 0) throw httpError(429, `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
-
-        const [rows] = await db.execute(
-            'SELECT id, login_id, password_hash, is_active FROM distributors WHERE UPPER(login_id) = ? LIMIT 1',
-            [loginId]
-        );
-        const row = rows[0];
-        const valid = row && row.password_hash && await bcrypt.compare(password, row.password_hash);
-        if (!valid) {
-            await recordFailedLogin(key);
-            throw httpError(401, 'Invalid login ID or password.');
-        }
-        await failedLogins.delete(key);
-        if (!Number(row.is_active)) throw httpError(403, 'This account is inactive. Please contact the company.');
-
+        const row = await checkMobileLogin(req, async (loginId) => {
+            const [rows] = await db.execute(
+                'SELECT id, login_id, password_hash, is_active FROM distributors WHERE UPPER(login_id) = ? LIMIT 1',
+                [loginId]
+            );
+            return rows[0];
+        });
         const token = jwt.sign(
             { id: row.id, distributorId: row.id, loginId: row.login_id, role: 'distributor', client: 'mobile' },
             SECRET,

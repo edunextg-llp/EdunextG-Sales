@@ -135,6 +135,7 @@ import PackagingRemarkModel from '../models/packagingRemarkModel.js';
 import DeliveryCollectionModel from '../models/deliveryCollectionModel.js';
 import ExpiryListModel from '../models/expiryListModel.js';
 import DamageListModel from '../models/damageListModel.js';
+import { parseBillType } from '../utils/billType.js';
 import OverdueSaleRequestModel, { cleanSaleForRequest, getOverdueOutlets, salesMatchApproval, SELF_APPROVE_OVERDUE_DAYS } from '../models/overdueSaleRequestModel.js';
 import { approvalRouteFor, canUseOwnOverduePermission, overdueRangeFor, rangeCovers, rangeText } from '../utils/permissionKeys.js';
 import SuspenseRequestModel from '../models/suspenseRequestModel.js';
@@ -1662,6 +1663,7 @@ export const cancelOverdueSale = async (req, res) => {
             invoiceNumber: invoiceValidation.value,
             itemCount: itemCountValidation.value,
             price: priceValidation.value,
+            billType: parseBillType(req.body.billType),
             lineItems: Array.isArray(lineItems) ? lineItems : [],
         });
         return res.status(201).json({ message: `Invoice ${sale.invoiceNumber} cancelled due to overdue.`, sale });
@@ -1731,6 +1733,11 @@ export const recordSales = async (req, res) => {
                 return res.status(400).json({ error: itemCountValidation.error });
             }
 
+            const billType = parseBillType(item.billType);
+            if (!billType) {
+                return res.status(400).json({ error: `Choose Cash or Credit for invoice ${invoiceValidation.value}.` });
+            }
+
             const normalizedInvoice = normalizeInvoiceNumber(invoiceValidation.value);
             const requisitionNumber = String(item.requisitionNumber || '').trim();
             if (
@@ -1785,6 +1792,7 @@ export const recordSales = async (req, res) => {
                 deliveryBoyId,
                 vehicleNo,
                 paymentMode: 'cash',
+                billType,
                 lineItems: Array.isArray(item.lineItems)
                     ? item.lineItems
                         .map((line) => ({
@@ -2253,7 +2261,8 @@ export const updateSale = async (req, res) => {
             saleId,
             invoiceValidation.value,
             priceValidation.value,
-            itemCountValidation.value
+            itemCountValidation.value,
+            parseBillType(req.body.billType)
         );
 
         res.status(200).json({
@@ -2266,6 +2275,7 @@ export const updateSale = async (req, res) => {
                 itemCount: updated.item_count,
                 stickerNumber: updated.sticker_number,
                 amount: updated.price,
+                billType: updated.bill_type,
                 deliveryBoyName: updated.delivery_boy_name || '',
                 vehicleNo: updated.vehicle_no || '',
             },

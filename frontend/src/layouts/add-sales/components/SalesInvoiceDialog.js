@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { lotKey, lotLabel, lotPrice, remainingLots, takeFromLots } from "utils/stockLots";
+import { BILL_TYPE_OPTIONS } from "utils/billType";
 import { buildInvoiceNumber, getInvoicePrefix, getInvoiceSuffix } from "utils/invoicePrefix";
 import { Icon, Modal, Notice, SearchSelect, btn, fieldClass } from "components/tw";
 
@@ -110,6 +111,7 @@ export default function SalesInvoiceDialog({
   initialPrice = "",
   initialLineItems = [],
   initialRequisitionNumber = "",
+  initialBillType = "",
   submitting = false,
   onSubmit,
 }) {
@@ -122,6 +124,7 @@ export default function SalesInvoiceDialog({
   const [roundOff, setRoundOff] = useState("0");
   const [remarks, setRemarks] = useState("");
   const [requisitionNumber, setRequisitionNumber] = useState("");
+  const [billType, setBillType] = useState("");
   const [stockItems, setStockItems] = useState([]);
   const [loadingStock, setLoadingStock] = useState(false);
   const [stockError, setStockError] = useState("");
@@ -173,8 +176,9 @@ export default function SalesInvoiceDialog({
     setRoundOff("0");
     setRemarks("");
     setRequisitionNumber(initialRequisitionNumber || "");
+    setBillType(initialBillType || "");
     setEditPopup({ open: false, index: null, draft: { ...emptyLineItem } });
-  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, inclGst]);
+  }, [open, invoiceNumber, editMode, initialItemCount, initialPrice, initialLineItems, initialRequisitionNumber, initialBillType, inclGst]);
 
   /* load Current Stock (Physical − DMS) for the selected company */
   const fetchCurrentStock = useCallback(async () => {
@@ -526,6 +530,7 @@ export default function SalesInvoiceDialog({
         );
       }
       setRequisitionNumber(data.requisition.requisition_number || code);
+      if (data.requisition.bill_type) setBillType(data.requisition.bill_type);
       const liveStockItems = await fetchCurrentStock();
       if (!liveStockItems?.length) {
         throw new Error(`Current stock for ${companyName} could not be loaded. Please retry, or check that its stock has been uploaded.`);
@@ -580,6 +585,8 @@ export default function SalesInvoiceDialog({
 
   const validateForm = () => {
     if (!billNo.trim()) { alert("Bill No. is required."); return false; }
+    // Bills saved before Cash / Credit was added can still be edited without it.
+    if (!editMode && !billType) { alert("Choose Cash or Credit."); return false; }
     if (lineItems.length === 0) { alert("Add at least one item."); return false; }
     if (totals.netPayable <= 0) { alert("Net payable must be > 0."); return false; }
     return true;
@@ -592,6 +599,7 @@ export default function SalesInvoiceDialog({
       requisitionNumber: requisitionNumber.trim(),
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
+      billType,
       remarks,
       lineItems: inclGst ? lineItems.map(withoutGstRate) : lineItems,
       totals,
@@ -606,6 +614,7 @@ export default function SalesInvoiceDialog({
       requisitionNumber: requisitionNumber.trim(),
       itemCount: totals.qty || lineItems.length,
       price: totals.netPayable,
+      billType,
       remarks,
       lineItems: inclGst ? lineItems.map(withoutGstRate) : lineItems,
       totals,
@@ -617,7 +626,7 @@ export default function SalesInvoiceDialog({
         typeof fetchNextBillNumber === "function" ? await fetchNextBillNumber() : "";
       setBillNo(nextBillNo);
       setLineItems([]); setDraft({ ...emptyLineItem }); setEditingIdx(null);
-      setFlatDiscount(""); setRoundOff("0"); setRemarks("");
+      setFlatDiscount(""); setRoundOff("0"); setRemarks(""); setBillType("");
     }
   };
 
@@ -659,7 +668,7 @@ export default function SalesInvoiceDialog({
         {/* ROW 1 — header: bill no, requisition, address, date */}
         <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
           <span className="mt-5 hidden size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:flex"><Icon name="receipt_long" className="text-[22px]" /></span>
-          <div className="grid min-w-0 grow gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.3fr_1.6fr_0.8fr]">
+          <div className="grid min-w-0 grow gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.3fr_0.8fr_1.5fr_0.8fr]">
             <div>
               <span className={lbl}>Bill no.</span>
               <span className="relative block">
@@ -680,6 +689,13 @@ export default function SalesInvoiceDialog({
                 <input className={inp} value={requisitionNumber} onChange={(e) => setRequisitionNumber(e.target.value)} placeholder="PRQ000001" />
                 <button type="button" className={`${btn.outline} h-9 px-3`} onClick={() => loadRequisition()}>Load</button>
               </span>
+            </div>
+            <div>
+              <span className={lbl}>Cash / Credit *</span>
+              <select aria-label="Cash or Credit" className={inp} value={billType} onChange={(e) => setBillType(e.target.value)}>
+                <option value="" disabled>Choose</option>
+                {BILL_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
             </div>
             <div className="min-w-0">
               <span className={lbl}>Outlet / address</span>

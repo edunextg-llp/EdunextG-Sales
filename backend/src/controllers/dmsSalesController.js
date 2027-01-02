@@ -6,6 +6,7 @@ import { buildCurrentStockDiff } from './currentStockController.js';
 import { activeSchemesFor, freeFor } from './freeGoodsController.js';
 import { getBilledOrderFreeSchemes, getOrderFreeSchemes, markOrderBilled } from './distributorOrderController.js';
 import { isRetailOnlyCompany } from './purchaseRequisitionController.js';
+import { parseBillType } from '../utils/billType.js';
 import { lotKey, minSellingPrice, takeFromLots } from '../utils/stockLots.js';
 import { getCompanyBillPrefix, normalizeInvoiceNumber } from '../utils/invoiceNumber.js';
 
@@ -398,6 +399,7 @@ export const saveSaleDraft = async (req, res) => {
             requisitionNumber: draftText(body.requisitionNumber, 50),
             remarks: draftText(body.remarks, 1000),
             flatDiscount: draftText(body.flatDiscount, 32),
+            billType: parseBillType(body.billType) || '',
             roundOff: draftText(body.roundOff, 32),
         });
         const values = [companyId, buyer.name, draftText(body.invoiceNumber, 50) || null, saleDate, payload];
@@ -749,9 +751,11 @@ export const updateSale = async (req, res) => {
         await connection.execute(
             `UPDATE dms_sales SET invoice_number = ?, sale_date = ?, remarks = ?, item_count = ?, total_qty = ?,
                 taxable_amount = ?, gst_amount = ?, round_off = ?, total_amount = ?, balance_amount = ?,
+                bill_type = COALESCE(?, bill_type),
                 edit_revision = edit_revision + 1 WHERE id = ?`,
             [invoiceNumber, saleDate, String(req.body.remarks || '').trim().slice(0, 1000) || null,
-                rows.length, sum('qty'), sum('taxable'), sum('gst'), 0, total, money(total - num(sale.paid_amount)), id]
+                rows.length, sum('qty'), sum('taxable'), sum('gst'), 0, total, money(total - num(sale.paid_amount)),
+                parseBillType(req.body.billType), id]
         );
         await connection.commit();
         return res.json({ message: `Invoice ${invoiceNumber} updated.` });
@@ -771,6 +775,8 @@ export const createSale = async (req, res) => {
         if (!company) throw httpError(400, 'Select a company.');
         const invoiceNumber = String(req.body?.invoiceNumber || '').trim().slice(0, 50);
         if (!invoiceNumber) throw httpError(400, 'Enter the invoice number.');
+        const billType = parseBillType(req.body?.billType);
+        if (!billType) throw httpError(400, 'Choose Cash or Credit for this bill.');
         const saleDate = isoDate(req.body?.saleDate) || todayIst();
         if (saleDate > todayIst()) throw httpError(400, 'The bill date cannot be in the future.');
         // Only an admin can make a backdated bill; everyone else bills today.
@@ -872,13 +878,13 @@ export const createSale = async (req, res) => {
             `INSERT INTO dms_sales
                 (invoice_number, sale_date, company_id, buyer_type, distributor_id, outlet_id, buyer_name, buyer_code,
                  buyer_contact, buyer_address, buyer_gstin, item_count, total_qty, taxable_amount, gst_amount, round_off,
-                 total_amount, paid_amount, balance_amount, remarks, created_by_name)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 total_amount, paid_amount, balance_amount, remarks, created_by_name, bill_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 invoiceNumber, saleDate, companyId, buyer.buyerType, buyer.distributorId, buyer.outletId, buyer.name,
                 buyer.code || null, buyer.contact || null, buyer.address || null, buyer.gstin,
                 rows.length, sum('qty'), sum('taxable'), sum('gst'), 0, total, paid, money(total - paid),
-                String(req.body?.remarks || '').trim().slice(0, 1000) || null, byName(req.user),
+                String(req.body?.remarks || '').trim().slice(0, 1000) || null, byName(req.user), billType,
             ]
         );
         const saleId = result.insertId;

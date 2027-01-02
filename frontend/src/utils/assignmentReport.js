@@ -1,4 +1,5 @@
 import ejs from "ejs/ejs.min.js";
+import { billTypeLabel } from "./billType";
 
 export const invoiceValue = (row) => Number(row.effective_price ?? row.price) || 0;
 export const rowBoxes = (row) => Number(row.box_count) || 0;
@@ -68,6 +69,7 @@ export function assignmentSheetHtml(group, date, bitField) {
     invoice: String(row.invoice_number || row.id),
     bit: String(row[bitField] || '—'),
     outlet: row.outlet_name || '',
+    billType: billTypeLabel(row.bill_type),
     boxes: rowBoxes(row),
     amount: pdfMoney(invoiceValue(row)),
   }));
@@ -83,7 +85,7 @@ export function assignmentSheetHtml(group, date, bitField) {
       table { width: 100%; border-collapse: collapse; table-layout: fixed; }
       th, td { border: 1px solid #94a3b8; padding: 7px 8px; text-align: left; overflow-wrap: anywhere; }
       th { background: #dbeafe; }
-      .sr { width: 8%; } .inv { width: 18%; } .bit { width: 18%; } .box { width: 9%; text-align: center; } .amt { width: 16%; text-align: right; }
+      .sr { width: 8%; } .inv { width: 18%; } .bit { width: 18%; } .bt { width: 10%; } .box { width: 9%; text-align: center; } .amt { width: 16%; text-align: right; }
       thead { display: table-header-group; }
       tr { break-inside: avoid; }
       .total td { font-weight: bold; background: #dbeafe; }
@@ -94,11 +96,11 @@ export function assignmentSheetHtml(group, date, bitField) {
       <p class="hint">Choose Save as PDF in the print dialog to download this sheet.</p>
       <h1>Assigned Orders — <%= name %></h1>
       <p>Date: <%= date %> · <%= rows.length %> orders · <%= boxes %> boxes</p>
-      <table><thead><tr><th class="sr">Sr. No.</th><th class="inv">Invoice No.</th><th class="bit">BIT</th><th>Outlet Name</th><th class="box">Boxes</th><th class="amt">Invoice Amount</th></tr></thead>
+      <table><thead><tr><th class="sr">Sr. No.</th><th class="inv">Invoice No.</th><th class="bit">BIT</th><th>Outlet Name</th><th class="bt">Bill Type</th><th class="box">Boxes</th><th class="amt">Invoice Amount</th></tr></thead>
       <tbody><% rows.forEach(function(row) { %>
-        <tr><td><%= row.sr %></td><td><%= row.invoice %></td><td><%= row.bit %></td><td><%= row.outlet %></td><td class="box"><%= row.boxes %></td><td class="amt"><%= row.amount %></td></tr>
+        <tr><td><%= row.sr %></td><td><%= row.invoice %></td><td><%= row.bit %></td><td><%= row.outlet %></td><td><%= row.billType %></td><td class="box"><%= row.boxes %></td><td class="amt"><%= row.amount %></td></tr>
       <% }); %>
-        <tr class="total"><td colspan="4">Total</td><td class="box"><%= boxes %></td><td class="amt"><%= total %></td></tr>
+        <tr class="total"><td colspan="5">Total</td><td class="box"><%= boxes %></td><td class="amt"><%= total %></td></tr>
       </tbody></table>
     </body></html>`, { rows, total, boxes, date, name: group.name });
 }
@@ -136,6 +138,7 @@ export function companyReportRows(group, date, company) {
     area: row.location_name || '—',
     invoice: String(row.invoice_number || row.id),
     outlet: row.outlet_name || '',
+    billType: billTypeLabel(row.bill_type),
     boxes: rowBoxes(row),
     amount: invoiceValue(row),
   }));
@@ -159,7 +162,7 @@ export function companyReportHtml(group, date, company) {
       table { width: 100%; border-collapse: collapse; table-layout: fixed; }
       th, td { border: 1px solid #94a3b8; padding: 6px 7px; text-align: left; overflow-wrap: anywhere; }
       th { background: #dbeafe; }
-      .sr { width: 5%; } .date { width: 9%; } .box { width: 6%; text-align: center; } .amt { width: 11%; text-align: right; }
+      .sr { width: 5%; } .date { width: 9%; } .bt { width: 6%; } .box { width: 6%; text-align: center; } .amt { width: 11%; text-align: right; }
       thead { display: table-header-group; }
       tr { break-inside: avoid; }
       .total td { font-weight: bold; background: #dbeafe; }
@@ -170,11 +173,11 @@ export function companyReportHtml(group, date, company) {
       <p class="hint">Choose Save as PDF in the print dialog to download this report.</p>
       <h1>Company-wise Assigned Orders — <%= company %></h1>
       <p>Delivery boy: <%= name %> · Date: <%= date %> · <%= rows.length %> orders · <%= boxes %> boxes</p>
-      <table><thead><tr><th class="sr">Sr. No.</th><th>Delivery Boy</th><th class="date">Date</th><th>Company Name</th><th>Staff Name</th><th>Area</th><th>Invoice No.</th><th>Outlet Name</th><th class="box">Boxes</th><th class="amt">Invoice Amount</th></tr></thead>
+      <table><thead><tr><th class="sr">Sr. No.</th><th>Delivery Boy</th><th class="date">Date</th><th>Company Name</th><th>Staff Name</th><th>Area</th><th>Invoice No.</th><th>Outlet Name</th><th class="bt">Bill Type</th><th class="box">Boxes</th><th class="amt">Invoice Amount</th></tr></thead>
       <tbody><% rows.forEach(function(row) { %>
-        <tr><td><%= row.sr %></td><td><%= row.deliveryBoy %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.staff %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td class="box"><%= row.boxes %></td><td class="amt"><%= row.amount %></td></tr>
+        <tr><td><%= row.sr %></td><td><%= row.deliveryBoy %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.staff %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td><%= row.billType %></td><td class="box"><%= row.boxes %></td><td class="amt"><%= row.amount %></td></tr>
       <% }); %>
-        <tr class="total"><td colspan="8">Total</td><td class="box"><%= boxes %></td><td class="amt"><%= total %></td></tr>
+        <tr class="total"><td colspan="9">Total</td><td class="box"><%= boxes %></td><td class="amt"><%= total %></td></tr>
       </tbody></table>
     </body></html>`, { rows, total, boxes, date, name: group.name, company: companyLabel(company), fileName: companyFileName(group, date, company) });
 }

@@ -4,6 +4,7 @@ import PropTypes from 'prop-types';
 import { notifySalesUpdated, useSalesPolling } from 'utils/salesSync';
 import { groupAssignments, invoiceValue, printAssignmentSheetPdf, isEditableAssignment, assignmentEditRequests, assignmentCompanies, companyReportRows, printCompanyReportPdf, ALL_COMPANIES } from 'utils/assignmentReport';
 import { boxCount, packetCount } from 'utils/deliveryLog';
+import { billTypeLabel } from 'utils/billType';
 import { COMPANY_TYPES, useCompanyTypeLookup } from "utils/companyTypes";
 import { Badge, Field, Icon, Modal, Notice, btn, fieldClass } from 'components/tw';
 
@@ -244,7 +245,7 @@ const TONE = { warning: "amber", success: "green", error: "red", default: "slate
             <thead>
               <tr>
                 {editing && <th className={th}>Keep</th>}
-                {['Sr.', 'Invoice no', 'Invoice date', 'Company', 'BIT', 'Outlet', 'Boxes', 'Packets', 'Invoice amount', 'Status', 'Details'].map((label) => <th key={label} className={th}>{label}</th>)}
+                {['Sr.', 'Invoice no', 'Invoice date', 'Company', 'BIT', 'Outlet', 'Bill type', 'Boxes', 'Packets', 'Invoice amount', 'Status', 'Details'].map((label) => <th key={label} className={th}>{label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -263,6 +264,7 @@ const TONE = { warning: "amber", success: "green", error: "red", default: "slate
                   <td className={td}>{row.company_name || '—'}</td>
                   <td className={td}>{row[bitField] || '—'}</td>
                   <td className={`${td} font-medium text-slate-800`}>{row.outlet_name}</td>
+                  <td className={`${td} whitespace-nowrap font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                   <td className={`${td} tabular-nums`}>{row.box_count ?? '—'}</td>
                   <td className={`${td} tabular-nums`}>{row.packet_count ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap font-semibold tabular-nums`}>{money(invoiceValue(row))}</td>
@@ -276,7 +278,7 @@ const TONE = { warning: "amber", success: "green", error: "red", default: "slate
               ))}
               <tr className="bg-slate-50 font-bold text-slate-900">
                 {editing && <td className={td} />}
-                <td colSpan={6} className={td}>Total</td>
+                <td colSpan={7} className={td}>Total</td>
                 <td className={`${td} tabular-nums`}>{boxCount(selected?.rows || [])}</td>
                 <td className={`${td} tabular-nums`}>{packetCount(selected?.rows || [])}</td>
                 <td className={`${td} tabular-nums`}>{money(selected?.total || 0)}</td>

@@ -1,3 +1,4 @@
+import { billTypeLabel } from "./billType";
 // Printable GST invoice for a DMS sale (Sales > Create Sales), in the same layout as the main
 // site's Add Sales "Tax Invoice", sized for A5 (outlet bills) or A4 (bills to a distributor). Opens in a new window and starts the print
 // dialog; choose "Save as PDF" there for a PDF.
@@ -87,7 +88,7 @@ function cnfHeader(sale, payments) {
       </div>
       <div class="cnf-details">
         ${detail("Invoice No.", sale.invoice_number)}${detail("Dated", day(sale.sale_date))}
-        ${detail("Reference No.", sale.requisition_number)}${detail("Mode/Terms of Payment", paymentModes || (num(sale.balance_amount) > 0 ? "Credit" : ""))}
+        ${detail("Reference No.", sale.requisition_number)}${detail("Mode/Terms of Payment", billTypeLabel(sale.bill_type, "") || paymentModes || (num(sale.balance_amount) > 0 ? "Credit" : ""))}
         ${detail("Buyer’s Order No.", sale.order_number)}${detail("Company", sale.company_name)}
         ${detail("Dispatch Doc. No.", sale.dispatch_document_number)}${detail("Delivery Note Date", day(sale.delivery_note_date))}
         ${detail("Dispatched through", sale.dispatched_through)}${detail("Destination", sale.destination)}
@@ -239,6 +240,7 @@ export function printInvoice({ sale, items = [], payments = [] }) {
           <div class="panel-col">
             <div class="line"><span class="label">Invoice No:-</span> <span class="value">${esc(sale.invoice_number)}</span></div>
             <div class="line"><span class="label">Date:-</span> <span class="value">${day(sale.sale_date)}</span></div>
+            <div class="line"><span class="label">Bill Type:-</span> <span class="value">${billTypeLabel(sale.bill_type, "--")}</span></div>
             <div class="line"><span class="label">Company:-</span> <span class="value">${esc(sale.company_name || "--")}</span></div>
           </div>
         </div>

@@ -4,7 +4,7 @@ import db from '../config/db.js';
 import CompanyModel from '../models/companyModel.js';
 import { encryptPassword } from '../utils/passwordCipher.js';
 import { takeFromLots } from '../utils/stockLots.js';
-import { distributorStock } from './distributorPortalController.js';
+import { checkMobileLogin, distributorStock, MOBILE_TOKEN_EXPIRES_IN } from './distributorPortalController.js';
 import { pricesOf } from './distributorOrderController.js';
 import { companyStock } from './dmsSalesController.js';
 
@@ -28,9 +28,33 @@ const parseId = (value) => {
 };
 const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : null);
 const erpKey = (value) => String(value || '').trim().toLowerCase();
+const personOf = (p) => ({ id: p.id, loginId: p.login_id, name: p.name, phone: p.contact_no, companyName: p.company_name });
 const todayIst = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
+
+// POST /api/sales-portal/mobile/login { loginId, password }: Bawarchee app sign-in, like the
+// distributors' (no CAPTCHA, own lockout). The token has the same shape as the main site's.
+export const mobileLogin = async (req, res) => {
+    try {
+        const p = await checkMobileLogin(req, async (loginId) => {
+            const [rows] = await db.execute(
+                `SELECT p.id, p.login_id, p.name, p.contact_no, p.password_hash, p.is_active, c.name AS company_name
+                 FROM sales_persons p LEFT JOIN companies c ON c.id = p.company_id WHERE p.login_id = ?`,
+                [loginId]
+            );
+            return rows[0];
+        });
+        const token = jwt.sign(
+            { id: p.id, salesPersonId: p.id, loginId: p.login_id, role: 'sales_person', client: 'mobile' },
+            SECRET,
+            { expiresIn: MOBILE_TOKEN_EXPIRES_IN }
+        );
+        return res.json({ message: 'Login successful', token, profile: personOf(p) });
+    } catch (error) {
+        return sendError(res, error, 'Unable to sign in.');
+    }
+};
 
 // Every route: a valid main-site token of an active sales person.
 export const requireSalesPerson = async (req, res, next) => {
@@ -90,7 +114,7 @@ export const me = async (req, res) => {
             [p.id]
         );
         return res.json({
-            salesPerson: { id: p.id, loginId: p.login_id, name: p.name, phone: p.contact_no, companyName: p.company_name },
+            salesPerson: personOf(p),
             distributors: distributors.map((d) => ({
                 id: d.id, loginId: d.login_id, name: d.distributor_name, city: d.city, phone: d.contact_no, balance: money(d.balance),
             })),

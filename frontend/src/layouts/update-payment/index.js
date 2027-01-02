@@ -13,6 +13,7 @@ import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
 import { useAuth } from "context/AuthContext";
 import { ROWS_PER_PAGE } from "utils/tablePagination";
+import { billTypeLabel } from "utils/billType";
 import { COMPANY_TYPES, useCompanyTypeLookup } from "utils/companyTypes";
 import {
   Badge, Card, Field, Icon, Modal, Notice, PageHeader, Pagination, SearchBox, Spinner, TriCheck, btn, fieldClass,
@@ -1744,7 +1745,7 @@ function UpdatePayment() {
                   )}
                   <th className={`${head} text-center`}>#</th>
                   {["Outlet", "Company", "Area"].map((h) => <th key={h} className={`${head} text-left`}>{h}</th>)}
-                  {["Sale ID", "Invoice no", "Boxes", "Packets"].map((h) => <th key={h} className={`${head} text-center`}>{h}</th>)}
+                  {["Sale ID", "Invoice no", "Bill type", "Boxes", "Packets"].map((h) => <th key={h} className={`${head} text-center`}>{h}</th>)}
                   {["Invoice price", "Paid", "Balance"].map((h) => <th key={h} className={`${head} text-right`}>{h}</th>)}
                   <th className={`${head} text-center`}>Action</th>
                 </tr>
@@ -1772,6 +1773,7 @@ function UpdatePayment() {
                       <td className={`${cell} whitespace-nowrap`}>{sale.location_name || "N/A"}</td>
                       <td className={`${cell} text-center font-semibold`}>{sale.sticker_number}</td>
                       <td className={`${cell} text-center font-mono`}>{sale.invoice_number}</td>
+                      <td className={`${cell} whitespace-nowrap text-center font-semibold`}>{billTypeLabel(sale.bill_type)}</td>
                       <td className={`${cell} text-center tabular-nums`}>{sale.box_count || "N/A"}</td>
                       <td className={`${cell} text-center tabular-nums`}>{sale.packet_count || "N/A"}</td>
                       <td className={`${cell} whitespace-nowrap text-right tabular-nums`}>
@@ -1803,7 +1805,7 @@ function UpdatePayment() {
                   );
                 }) : (
                   <tr>
-                    <td colSpan={paymentUpdateFilter === "none" ? 13 : 12} className="px-4 py-14 text-center text-[13px] text-slate-400">No delivered items found matching your filters.</td>
+                    <td colSpan={paymentUpdateFilter === "none" ? 14 : 13} className="px-4 py-14 text-center text-[13px] text-slate-400">No delivered items found matching your filters.</td>
                   </tr>
                 )}
               </tbody>
@@ -1836,6 +1838,7 @@ function UpdatePayment() {
               {[
                 { label: "Sale ID", value: paymentDialogSale.sticker_number || "N/A" },
                 { label: "Invoice", value: paymentDialogSale.invoice_number || "N/A" },
+                { label: "Bill type", value: billTypeLabel(paymentDialogSale.bill_type) },
                 { label: "Original price", value: `₹${Number(paymentSummary?.price ?? paymentDialogSale.price).toFixed(2)}` },
                 ...(Number(paymentSummary?.bounceCharges) > 0
                   ? [{ label: "Bounce charge", value: `₹${Number(paymentSummary.bounceCharges).toFixed(2)}`, tone: "text-red-700" }]

@@ -359,7 +359,7 @@ class DeliveryBoyModel {
         }
 
         const [rows] = await db.execute(
-            `SELECT ss.id, CONCAT('BP', ss.id) AS bp_sale_id, ss.invoice_number,
+            `SELECT ss.id, CONCAT('BP', ss.id) AS bp_sale_id, ss.invoice_number, ss.bill_type,
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     ss.item_count, ss.packed_item_count, ss.box_count, ss.packet_count, ss.price,
@@ -705,7 +705,7 @@ class DeliveryBoyModel {
                     DATE_FORMAT(dt.delivery_date, '%Y-%m-%d') AS delivery_date,
                     from_boy.name AS from_delivery_boy_name,
                     COALESCE(to_boy.name, CONCAT(to_staff.name, ' (marketing staff)')) AS to_delivery_boy_name,
-                    ss.invoice_number, ss.price, ss.packaging_status,
+                    ss.invoice_number, ss.bill_type, ss.price, ss.packaging_status,
                     GREATEST(0, ss.price - COALESCE(cancelled.total_amount, 0)) AS effective_price,
                     sc.outlet_name, sc.location_name,
                     COALESCE(staff_company.company_names, c.name) AS company_name

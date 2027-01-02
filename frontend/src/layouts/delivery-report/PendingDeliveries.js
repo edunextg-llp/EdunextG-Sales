@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import ejs from 'ejs/ejs.min.js';
 import PropTypes from 'prop-types';
 import { invoiceValue } from 'utils/assignmentReport';
+import { billTypeLabel } from 'utils/billType';
 import { reportAreaName } from 'utils/areaName';
 import { useSalesPolling } from 'utils/salesSync';
 import { COMPANY_TYPES } from 'utils/companyTypes';
@@ -17,7 +18,7 @@ const displayDate = (value) => {
 const boyName = (row) => String(row.delivery_boy_name || 'Not assigned').trim();
 const companyName = (row) => String(row.company_name || 'Company not assigned').trim();
 
-const COLUMNS = ['Sr.', 'Delivery Boy Name', 'Assignment Date', 'Company Name', 'Area', 'Invoice No.', 'Outlet Name', 'Invoice Amt'];
+const COLUMNS = ['Sr.', 'Delivery Boy Name', 'Assignment Date', 'Company Name', 'Area', 'Invoice No.', 'Outlet Name', 'Bill Type', 'Invoice Amt'];
 
 function reportHtml(list, { subtitle }) {
   const rows = list.map((row, index) => ({
@@ -28,6 +29,7 @@ function reportHtml(list, { subtitle }) {
     area: reportAreaName(row.location_name),
     invoice: String(row.invoice_number || row.id),
     outlet: row.outlet_name || '—',
+    billType: billTypeLabel(row.bill_type),
     amount: money(invoiceValue(row)),
   }));
   const total = money(list.reduce((sum, row) => sum + invoiceValue(row), 0));
@@ -41,7 +43,7 @@ function reportHtml(list, { subtitle }) {
       table { width: 100%; border-collapse: collapse; table-layout: fixed; }
       th, td { border: 1px solid #94a3b8; padding: 4px; text-align: left; overflow-wrap: anywhere; vertical-align: top; }
       th { background: #dbeafe; }
-      .sr { width: 4%; } .d { width: 9%; } .inv { width: 10%; } .amt { width: 10%; text-align: right; }
+      .sr { width: 4%; } .bt { width: 7%; } .d { width: 9%; } .inv { width: 10%; } .amt { width: 10%; text-align: right; }
       thead { display: table-header-group; }
       tr { break-inside: avoid; }
       .total td { font-weight: bold; background: #dbeafe; }
@@ -52,11 +54,11 @@ function reportHtml(list, { subtitle }) {
       <p class="hint">Choose Save as PDF in the print dialog to download this report.</p>
       <h1>Pending Deliveries</h1>
       <p><%= subtitle %> · <%= rows.length %> bills · Invoice Amt: <%= total %></p>
-      <table><thead><tr><th class="sr">Sr.</th><th>Delivery Boy Name</th><th class="d">Assignment Date</th><th>Company Name</th><th>Area</th><th class="inv">Invoice No.</th><th>Outlet Name</th><th class="amt">Invoice Amt</th></tr></thead>
+      <table><thead><tr><th class="sr">Sr.</th><th>Delivery Boy Name</th><th class="d">Assignment Date</th><th>Company Name</th><th>Area</th><th class="inv">Invoice No.</th><th>Outlet Name</th><th class="bt">Bill Type</th><th class="amt">Invoice Amt</th></tr></thead>
       <tbody><% rows.forEach(function(row) { %>
-        <tr><td><%= row.sr %></td><td><%= row.boy %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td class="amt"><%= row.amount %></td></tr>
+        <tr><td><%= row.sr %></td><td><%= row.boy %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td><%= row.billType %></td><td class="amt"><%= row.amount %></td></tr>
       <% }); %>
-        <tr class="total"><td colspan="7">Total (<%= rows.length %> bills)</td><td class="amt"><%= total %></td></tr>
+        <tr class="total"><td colspan="8">Total (<%= rows.length %> bills)</td><td class="amt"><%= total %></td></tr>
       </tbody></table>
     </body></html>`, { rows, total, subtitle });
 }
@@ -189,13 +191,14 @@ export default function PendingDeliveries({ api }) {
                 <td className={td}>{reportAreaName(row.location_name)}</td>
                 <td className={`${td} font-mono`}>{row.invoice_number || row.id}</td>
                 <td className={td}>{row.outlet_name || '—'}</td>
+                <td className={`${td} whitespace-nowrap font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                 <td className={`${td} whitespace-nowrap text-right font-semibold tabular-nums`}>{money(invoiceValue(row))}</td>
               </tr>
             ))}
             {!shown.length && <tr><td colSpan={COLUMNS.length} className="px-4 py-12 text-center text-[13px] text-slate-400">{loading ? 'Loading pending deliveries…' : 'No pending deliveries.'}</td></tr>}
             {shown.length > 0 && (
               <tr className="bg-slate-50 font-bold text-slate-900">
-                <td colSpan={7} className={td}>Total ({shown.length} bills)</td>
+                <td colSpan={8} className={td}>Total ({shown.length} bills)</td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(total)}</td>
               </tr>
             )}

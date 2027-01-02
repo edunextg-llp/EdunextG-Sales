@@ -14,12 +14,13 @@ class PurchaseRequisitionModel {
             const [result] = await connection.execute(
                 `INSERT INTO purchase_requisitions
                  (requisition_number, seller_type, company_id, staff_id, outlet_id, outlet_day,
-                  items, item_count, total_quantity, total_amount, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  items, item_count, total_quantity, total_amount, status, bill_type)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     requisitionNumber, data.sellerType, data.companyId, data.staffId,
                     data.outletId, data.outletDay || null, JSON.stringify(data.items),
                     data.items.length, data.totalQuantity, data.totalAmount, data.status || 'pending',
+                    data.billType || null,
                 ]
             );
             await connection.commit();

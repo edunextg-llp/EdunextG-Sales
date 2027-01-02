@@ -6,6 +6,8 @@ import * as orders from '../controllers/distributorOrderController.js';
 // Sales Portal API (/api/sales-portal). Every route needs a main-site token of an active sales
 // person (role 'sales_person'); /d/:distributorId/... also needs that distributor to be assigned.
 const router = express.Router();
+// Bawarchee app sign-in. Before requireSalesPerson: no token yet.
+router.post('/mobile/login', sales.mobileLogin);
 router.use(sales.requireSalesPerson);
 router.get('/me', sales.me);
 router.put('/password', sales.changePassword);

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import ejs from 'ejs/ejs.min.js';
 import PropTypes from 'prop-types';
 import { invoiceValue } from 'utils/assignmentReport';
+import { billTypeLabel } from 'utils/billType';
 import { reportAreaName } from 'utils/areaName';
 import { useSalesPolling } from 'utils/salesSync';
 import { Badge, Field, Icon, Notice, btn, fieldClass } from 'components/tw';
@@ -19,7 +20,7 @@ const STATUS_LABEL = { out_for_delivery: 'Out for delivery', delivered: 'Deliver
 const STATUS_COLOR = { out_for_delivery: 'warning', delivered: 'success', cancelled: 'error', returned: 'default' };
 const statusKey = (row) => String(row.packaging_status || '').trim().toLowerCase();
 
-const COLUMNS = ['Sr.', 'Transferred On', 'From Delivery Boy', 'To Delivery Boy', 'Assignment Date', 'Company Name', 'Area', 'Invoice No.', 'Outlet Name', 'Invoice Amt', 'Reason', 'Current Status'];
+const COLUMNS = ['Sr.', 'Transferred On', 'From Delivery Boy', 'To Delivery Boy', 'Assignment Date', 'Company Name', 'Area', 'Invoice No.', 'Outlet Name', 'Bill Type', 'Invoice Amt', 'Reason', 'Current Status'];
 
 function reportHtml(list, subtitle) {
   const rows = list.map((row, index) => ({
@@ -32,6 +33,7 @@ function reportHtml(list, subtitle) {
     area: reportAreaName(row.location_name),
     invoice: String(row.invoice_number || row.sale_id),
     outlet: row.outlet_name || '—',
+    billType: billTypeLabel(row.bill_type),
     amount: money(invoiceValue(row)),
     reason: row.reason || '—',
     status: STATUS_LABEL[statusKey(row)] || row.packaging_status || '—',
@@ -58,11 +60,11 @@ function reportHtml(list, subtitle) {
       <p class="hint">Choose Save as PDF in the print dialog to download this report.</p>
       <h1>Delivery Transfers</h1>
       <p><%= subtitle %> · <%= rows.length %> transfers · Invoice Amt: <%= total %></p>
-      <table><thead><tr><th class="sr">Sr.</th><th>Transferred On</th><th>From Delivery Boy</th><th>To Delivery Boy</th><th>Assignment Date</th><th>Company Name</th><th>Area</th><th>Invoice No.</th><th>Outlet Name</th><th class="amt">Invoice Amt</th><th>Reason</th><th>Current Status</th></tr></thead>
+      <table><thead><tr><th class="sr">Sr.</th><th>Transferred On</th><th>From Delivery Boy</th><th>To Delivery Boy</th><th>Assignment Date</th><th>Company Name</th><th>Area</th><th>Invoice No.</th><th>Outlet Name</th><th>Bill Type</th><th class="amt">Invoice Amt</th><th>Reason</th><th>Current Status</th></tr></thead>
       <tbody><% rows.forEach(function(row) { %>
-        <tr><td><%= row.sr %></td><td><%= row.at %></td><td><%= row.from %></td><td><%= row.to %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td class="amt"><%= row.amount %></td><td><%= row.reason %></td><td><%= row.status %></td></tr>
+        <tr><td><%= row.sr %></td><td><%= row.at %></td><td><%= row.from %></td><td><%= row.to %></td><td><%= row.date %></td><td><%= row.company %></td><td><%= row.area %></td><td><%= row.invoice %></td><td><%= row.outlet %></td><td><%= row.billType %></td><td class="amt"><%= row.amount %></td><td><%= row.reason %></td><td><%= row.status %></td></tr>
       <% }); %>
-        <tr class="total"><td colspan="9">Total (<%= rows.length %> transfers)</td><td class="amt"><%= total %></td><td colspan="2"></td></tr>
+        <tr class="total"><td colspan="10">Total (<%= rows.length %> transfers)</td><td class="amt"><%= total %></td><td colspan="2"></td></tr>
       </tbody></table>
     </body></html>`, { rows, total, subtitle });
 }
@@ -159,6 +161,7 @@ const TONE = { warning: "amber", success: "green", error: "red", default: "slate
                 <td className={td}>{reportAreaName(row.location_name)}</td>
                 <td className={`${td} font-mono`}>{row.invoice_number || row.sale_id}</td>
                 <td className={td}>{row.outlet_name || '—'}</td>
+                <td className={`${td} whitespace-nowrap font-semibold`}>{billTypeLabel(row.bill_type)}</td>
                 <td className={`${td} whitespace-nowrap text-right font-semibold tabular-nums`}>{money(invoiceValue(row))}</td>
                 <td className={`${td} max-w-56`}>{row.reason || '—'}</td>
                 <td className={td}><Badge tone={TONE[STATUS_COLOR[statusKey(row)]] || 'slate'}>{STATUS_LABEL[statusKey(row)] || row.packaging_status || '—'}</Badge></td>

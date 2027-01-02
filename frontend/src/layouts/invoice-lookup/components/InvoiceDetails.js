@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { useAuth } from "context/AuthContext";
 import { Badge, Icon } from "components/tw";
 import ChequeHistory from "components/ChequeHistory";
+import { billTypeLabel } from "utils/billType";
 
 import {
   PAYMENT_LABELS,
@@ -156,6 +157,7 @@ function InvoiceDetails({ details, embedded = false }) {
           <InfoRow label="Bill amount" value={formatCurrency(summary.price)} />
           <InfoRow label="Paid amount" value={formatCurrency(summary.paidAmount)} />
           <InfoRow label="Balance" value={formatCurrency(summary.balanceAmount)} />
+          {sale.bill_type && <InfoRow label="Cash / Credit" value={billTypeLabel(sale.bill_type)} />}
           <InfoRow label="Payment mode" value={PAYMENT_LABELS[sale.payment_mode] || sale.payment_mode} />
           {sale.reference_no && <InfoRow label="Reference no" value={sale.reference_no} />}
           {sale.reference_date && <InfoRow label="Reference date" value={formatDate(sale.reference_date)} />}

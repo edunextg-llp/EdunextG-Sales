@@ -1,6 +1,7 @@
 import ejs from "ejs/ejs.min.js";
 
 import salesInvoicePrintTemplate from "templates/salesInvoicePrintTemplate";
+import { billTypeLabel } from "utils/billType";
 
 const ONES = [
   "",
@@ -114,6 +115,7 @@ export function printSalesInvoicePdf({
     invoiceNumber: sale.invoiceNumber || "—",
     stickerNumber: sale.stickerNumber || "—",
     itemCount: sale.itemCount || "—",
+    billType: billTypeLabel(sale.billType),
     amountText: formatMoneyForPrint(sale.amount),
     products: mapProducts(sale),
   }));

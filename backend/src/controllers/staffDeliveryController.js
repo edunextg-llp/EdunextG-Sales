@@ -8,7 +8,7 @@ import { parseMobilePayment, sendMobilePaymentError } from './deliveryBoyControl
 export async function list(req, res) {
     try {
         const [items] = await db.execute(
-            `SELECT ss.id, ss.invoice_number, ss.packaging_status, ss.cancellation_reason,
+            `SELECT ss.id, ss.invoice_number, ss.bill_type, ss.packaging_status, ss.cancellation_reason,
                     DATE_FORMAT(ss.sale_date, '%Y-%m-%d') AS sale_date,
                     DATE_FORMAT(ss.delivery_date, '%Y-%m-%d') AS delivery_date,
                     ss.price, ss.vehicle_no, ss.credit_photo_url,

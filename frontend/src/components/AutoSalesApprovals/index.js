@@ -4,6 +4,7 @@ import Icon from "@mui/material/Icon";
 import MDButton from "components/MDButton";
 import MDTypography from "components/MDTypography";
 import { useAuth } from "context/AuthContext";
+import { billTypeLabel } from "utils/billType";
 
 const API = process.env.REACT_APP_API_URL;
 const ASSIGNEE_ROLES = ["delivery_boy", "packaging_staff", "staff"];
@@ -89,7 +90,7 @@ function AutoSalesApprovals() {
           {current.companyName} · Invoice {current.invoiceNumber}{current.invoiceDate ? ` · ${showDate(current.invoiceDate)}` : ""}
         </MDTypography>
         <MDTypography variant="caption" color="text" display="block">
-          {rupees(current.amount)}{current.itemCount ? ` · ${current.itemCount} item(s)` : ""}
+          {rupees(current.amount)}{current.itemCount ? ` · ${current.itemCount} item(s)` : ""}{current.billType ? ` · ${billTypeLabel(current.billType)}` : ""}
         </MDTypography>
         <Alert severity="warning" sx={{ mt: 1.5 }}>
           {current.kind === "overdue" ? `Credit overdue ${current.days} days.` : "Another day's bit outlet."} {current.reason}

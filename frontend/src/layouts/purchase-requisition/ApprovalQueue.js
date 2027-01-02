@@ -7,6 +7,7 @@ import {
 import MDBox from "components/MDBox";
 import MDButton from "components/MDButton";
 import MDTypography from "components/MDTypography";
+import { billTypeLabel } from "utils/billType";
 import {
   printPurchaseRequisitionPdf,
   printPurchaseRequisitionsPdf,
@@ -252,7 +253,7 @@ function DayDialog({ group, onClose, canApprove, canApproveBelowTarget, onReview
                     inputProps={{ "aria-label": "Select all requisitions" }}
                   />
                 </TableCell>
-                {["Sr No", "Requisition No", "Outlet", "Area", "Items", "Total Qty", "Value", "Total Payable", "Status", ...(isAdmin ? ["Approved / Rejected By"] : []), "Invoice No.", "View", ...(canApprove ? ["Action"] : [])]
+                {["Sr No", "Requisition No", "Outlet", "Area", "Items", "Total Qty", "Value", "Total Payable", "Cash / Credit", "Status", ...(isAdmin ? ["Approved / Rejected By"] : []), "Invoice No.", "View", ...(canApprove ? ["Action"] : [])]
                   .map((heading) => <TableCell key={heading} sx={{ fontWeight: 700 }}>{heading}</TableCell>)}
               </TableRow>
             </TableHead>
@@ -274,6 +275,7 @@ function DayDialog({ group, onClose, canApprove, canApproveBelowTarget, onReview
                   <TableCell>{Number(row.total_quantity || 0).toFixed(2)}</TableCell>
                   <TableCell>{money(row.total_amount)}</TableCell>
                   <TableCell>{money(payable(row))}</TableCell>
+                  <TableCell>{billTypeLabel(row.bill_type)}</TableCell>
                   <TableCell>{row.status || "pending"}</TableCell>
                   {isAdmin && (
                     <TableCell sx={{ minWidth: 150 }}>

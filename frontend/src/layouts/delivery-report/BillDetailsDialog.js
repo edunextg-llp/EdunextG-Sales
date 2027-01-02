@@ -1,6 +1,7 @@
 // Bill details + items popup: Tailwind CSS (no MUI). Loading logic unchanged.
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import { billTypeLabel } from "utils/billType";
 import { Modal, Notice, btn } from "components/tw";
 
 const money = (value) => value == null ? "—" : `Rs. ${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -42,7 +43,7 @@ export default function BillDetailsDialog({ bill, onClose, api }) {
     ["Vehicle", draft.vehicle], ["Packed by", row.packed_by_name],
     ["Packing date", row.packing_date], ["Items", row.item_count],
     ["Packed items", row.packed_item_count], ["Boxes", row.box_count], ["Packets", row.packet_count],
-    ["Payment mode", row.payment_mode], ["Original bill total", money(row.price)],
+    ["Bill type", billTypeLabel(row.bill_type)], ["Payment mode", row.payment_mode], ["Original bill total", money(row.price)],
     ["Cancelled amount", money(row.cancelled_amount)], ["Bill total", money(row.effective_price ?? row.price)],
     ["Paid", money(row.paid_amount)], ["Balance", money(row.balance_amount)],
   ];
